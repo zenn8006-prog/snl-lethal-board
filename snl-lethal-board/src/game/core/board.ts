@@ -24,6 +24,15 @@ const QUICK: BoardLayout = {
 
 export const layoutFor = (mode: GameMode): BoardLayout => (mode === 'quick' ? QUICK : CLASSIC);
 
+export type SnakeTier = 'venom' | 'coil' | 'elder';
+
+/** Which kill scene a snake plays. Long drops are Elders; the rest alternate so kills stay varied. */
+export function snakeTier(jump: Jump, layout: BoardLayout): SnakeTier {
+  if (jump.from - jump.to > 30) return 'elder';
+  const lesser = layout.snakes.filter((s) => s.from - s.to <= 30);
+  return lesser.findIndex((s) => s.from === jump.from) % 2 === 0 ? 'venom' : 'coil';
+}
+
 /** World-space centre of a tile (1-based). Rows snake back and forth, row 0 nearest the camera. */
 export function tilePosition(tile: number, layout: BoardLayout, spacing = 1): { x: number; z: number } {
   const i = Math.max(1, Math.min(layout.size, tile)) - 1;

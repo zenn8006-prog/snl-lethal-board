@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'rea
 import { sound } from '../audio/SoundEngine';
 import { ForgeButton, Page, Slider, spring } from '../components/ui/kit';
 import { MatchRunner } from '../game/MatchRunner';
+import { useCine } from '../state/cineStore';
 import type { SceneManager } from '../game/SceneManager';
 import { layoutFor } from '../game/core/board';
 import { HEROES, PERSONALITIES } from '../game/core/heroes';
@@ -18,6 +19,8 @@ export function GamePage({ scene }: { scene: RefObject<SceneManager | null> }) {
   const playStyle = useGame((s) => s.config.playStyle);
   const settings = useGame((s) => s.settings);
   const [paused, setPaused] = useState(false);
+  const cine = useCine();
+  const skip = () => scene.current?.match?.skip();
   const [handedTo, setHandedTo] = useState('');
   const runner = useRef<MatchRunner | null>(null);
 
@@ -48,7 +51,8 @@ export function GamePage({ scene }: { scene: RefObject<SceneManager | null> }) {
     if (e.code === 'Space') {
       e.preventDefault(); // stops a focused button from also firing
       if (e.type !== 'keydown' || e.repeat) return;
-      if (canRoll) roll();
+      if (cine.playing && !paused) skip();
+      else if (canRoll) roll();
       else if (deciding) gameStore.dispatch({ type: 'move', move: 'keep' });
     }
     if (e.code === 'Escape' && e.type === 'keydown' && match?.phase !== 'over') setPaused((p) => !p);
@@ -73,6 +77,8 @@ export function GamePage({ scene }: { scene: RefObject<SceneManager | null> }) {
 
   return (
     <Page>
+      {/* The HUD steps aside while the letterbox is down. */}
+      <div className={`hud-fade ${cine.letterbox ? 'hud-hidden' : ''}`}>
       <PlayerStrip match={match} />
       <KillFeed match={match} />
 
@@ -110,6 +116,20 @@ export function GamePage({ scene }: { scene: RefObject<SceneManager | null> }) {
         </Icon>
         <Icon label="Pause" onClick={() => setPaused(true)}>❚❚</Icon>
       </div>
+      </div>
+
+      <div aria-hidden className={`letterbox top-0 ${cine.letterbox ? '' : '-translate-y-full'}`} />
+      <div aria-hidden className={`letterbox bottom-0 ${cine.letterbox ? '' : 'translate-y-full'}`} />
+      {cine.playing && cine.letterbox && !paused && (
+        <button type="button" onClick={skip} className="pointer-events-auto absolute inset-0 cursor-pointer" aria-label="Skip scene">
+          <span className="skip-badge">Tap to skip</span>
+        </button>
+      )}
+      {cine.callout && (
+        <p key={cine.callout.id} role="status" className="callout" style={{ ['--tone' as string]: cine.callout.color }}>
+          {cine.callout.text}
+        </p>
+      )}
 
       <AnimatePresence>
         {handoff && !paused && (

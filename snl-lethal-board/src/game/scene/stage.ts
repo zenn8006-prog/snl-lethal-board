@@ -1,8 +1,14 @@
 /** Everything that exists only during a match: hero tokens, the die, trap sigils, move playback. */
 import * as THREE from 'three';
 import { panForX, sound } from '../../audio/SoundEngine';
+import { cineStore } from '../../state/cineStore';
 import type { AssetManager, HeroClip, ModelInstance } from '../AssetManager';
-import { layoutFor, tilePosition, type BoardLayout } from '../core/board';
+import type { CameraDirector } from '../CameraDirector';
+import { ascend, coilCrush, finisher, shadowDevour, venomStrike, type Actor, type Stagehand } from '../KillScenes';
+import type { PostFx } from '../PostFx';
+import type { VfxEngine } from '../VfxEngine';
+import { HEROES } from '../core/heroes';
+import { layoutFor, snakeTier, tilePosition, type BoardLayout } from '../core/board';
 import { multiply, simulateThrow, type DiceThrow } from '../core/dicePhysics';
 import type { MatchState, TurnEvent } from '../core/match';
 import { buildDie, DIE_SIZE } from './dice';
@@ -26,8 +32,15 @@ export interface StageHost {
   assets: AssetManager;
   wear: PbrMaps;
   serpentFor(headTile: number): Serpent | undefined;
+  vfx: VfxEngine;
+  post: PostFx;
+  camera: CameraDirector;
   focus(point: THREE.Vector3 | null): void;
   shake(amount: number): void;
+  hitstop(): void;
+  /** Cancels any freeze or slow motion still running (after a skip or quit). */
+  calm(): void;
+  spotlight(at: THREE.Vector3 | null, color?: number): void;
 }
 
 interface Token { holder: THREE.Group; rig: HeroRig | null; model: ModelInstance | null; ring: THREE.Mesh }
@@ -172,11 +185,61 @@ export class MatchStage {
 
   private tileSound(tile: number) { return { pan: panForX(tilePosition(tile, this.layout).x) }; }
 
+  private actor(i: number): Actor {
+    const token = this.tokens[i];
+    const id = this.state.players[i].heroId;
+    return { holder: token.holder, heroId: id, color: HEROES[id].color, clip: (name) => this.clip(i, name) };
+  }
+
+  private stagehand(): Stagehand {
+    const { host } = this;
+    for (const token of this.tokens) token.ring.visible = false;
+    return {
+      tweens: this.tweens, vfx: host.vfx, post: host.post, camera: host.camera,
+      full: this.state.rules.killScenes === 'cinematic',
+      tokenScale: TOKEN_SCALE,
+      impact: (strength) => {
+        if (this.tweens.rush) return;
+        host.shake(0.9 * strength);
+        host.post.pulse(strength);
+        if (!this.state.rules.hitstop) return;
+        host.hitstop();
+        host.post.flash(0.85 * strength);
+      },
+      spotlight: host.spotlight,
+    };
+  }
+
+  /** Skips the scene in progress; it still finishes in the right place. */
+  skip() {
+    if (this.tweens.rush || !this.busy) return;
+    this.tweens.rush = true;
+    this.host.calm();
+    sound.hush(true);
+  }
+
+  private endScene() {
+    this.tweens.rush = false;
+    sound.hush(false);
+    this.host.vfx.flush();
+    this.host.post.reset();
+    this.host.camera.release();
+    this.host.spotlight(null);
+    for (const token of this.tokens) {
+      token.holder.visible = token.ring.visible = true;
+      token.holder.scale.setScalar(TOKEN_SCALE);
+    }
+    this.layout.snakes.forEach((snake) => this.host.serpentFor(snake.from)?.resetPose());
+    cineStore.end();
+  }
+
   async play(events: TurnEvent[]) {
     this.busy = true;
     const positions = [...this.state.positions];
+    const scenes = this.state.rules.killScenes !== 'off';
     for (const e of events) {
       if (this.disposed) return;
+      this.host.focus(null);
       if (e.type === 'walk') {
         const token = this.tokens[e.player];
         this.clip(e.player, 'Run');
@@ -188,32 +251,42 @@ export class MatchStage {
         this.die.mesh.visible = false;
         this.clip(e.player, 'Idle');
       } else if (e.type === 'ladder') {
-        const token = this.tokens[e.player];
-        const curve = ladderCurve(e, this.layout);
         positions[e.player] = e.to;
-        sound.play('ascend', this.tileSound(e.from));
-        this.clip(e.player, 'Jump');
-        await this.tweens.run(1.3, (u) => {
-          const k = u * u * (3 - 2 * u);
-          curve.getPoint(k, token.holder.position);
-          token.holder.position.y += 0.2 * Math.sin(u * Math.PI);
-          token.holder.rotation.y = k * Math.PI * 4;
-          this.host.focus(token.holder.position);
-        });
-        await this.hop(token, token.holder.position, this.spot(e.to, e.player, positions), 0.2, 0.2);
+        await ascend(this.stagehand(), this.actor(e.player), ladderCurve(e, this.layout), this.spot(e.to, e.player, positions));
+        this.endScene();
       } else if (e.type === 'snake') {
-        await this.swallow(e.player, e.from, e.to, positions);
+        const serpent = this.host.serpentFor(e.from);
+        positions[e.player] = e.to;
+        const landing = this.spot(e.to, e.player, positions);
+        if (scenes && serpent) {
+          const jump = this.layout.snakes.find((snake) => snake.from === e.from)!;
+          const scene = { venom: venomStrike, coil: coilCrush, elder: shadowDevour }[snakeTier(jump, this.layout)];
+          await scene(this.stagehand(), { victim: this.actor(e.player), serpent, landing });
+          this.endScene();
+        } else await this.slide(e.player, serpent, landing);
       } else if (e.type === 'trap') {
         const token = this.tokens[e.player];
         sound.play('trap', this.tileSound(e.from));
         this.host.shake(0.45);
         this.clip(e.player, 'Hit_React');
+        this.host.vfx.burst(token.holder.position.clone(), e.kind === 'spikes' ? 0xff3a22 : 0xb45cff, 35, 2.2, 6, 0.6);
         const base = token.holder.position.clone();
         await this.tweens.run(0.5, (u) => { token.holder.position.y = base.y + Math.sin(u * Math.PI * 3) * 0.25 * (1 - u); });
         positions[e.player] = e.to;
         if (e.to !== e.from) await this.hop(token, token.holder.position, this.spot(e.to, e.player, positions), 0.6, 1.1);
       } else if (e.type === 'knockback') {
-        await this.knockback(e.attacker, e.victim, e.from, e.to, positions);
+        const devastated = e.from >= Math.max(...this.state.positions);
+        positions[e.victim] = e.to;
+        const landing = this.spot(e.to, e.victim, positions);
+        if (scenes) {
+          await finisher(this.stagehand(), { attacker: this.actor(e.attacker), victim: this.actor(e.victim), landing, devastated });
+          this.endScene();
+        } else {
+          const token = this.tokens[e.victim];
+          sound.play('impact', this.tileSound(e.from));
+          this.host.shake(0.6);
+          await this.hop(token, token.holder.position, landing, 0.9, 2.2);
+        }
       } else {
         const token = this.tokens[e.player];
         sound.play('victory');
@@ -229,60 +302,20 @@ export class MatchStage {
     this.busy = false;
   }
 
-  /** Phase 2 bite: a short rattle, the strike, then a ride down the serpent's spine. */
-  private async swallow(i: number, from: number, to: number, positions: number[]) {
+  /** Kill scenes off: the victim just rides the serpent down. */
+  private async slide(i: number, serpent: Serpent | undefined, landing: THREE.Vector3) {
     const token = this.tokens[i];
-    const serpent = this.host.serpentFor(from);
-    const base = token.holder.position.clone();
-    sound.play('anticipation', this.tileSound(from));
-    await this.tweens.run(0.8, (u) => {
-      token.holder.position.x = base.x + Math.sin(u * 60) * 0.04 * u;
-      this.host.focus(token.holder.position);
-    });
-    sound.play('impact', this.tileSound(from));
-    this.host.shake(0.8);
-    this.clip(i, 'Knockback_Fall');
-    positions[i] = to;
+    sound.play('impact', { gain: 0.6, pan: panForX(token.holder.position.x) });
     if (serpent) {
       const point = new THREE.Vector3(), start = token.holder.position.clone();
-      await this.tweens.run(1.4, (u) => {
+      await this.tweens.run(1.2, (u) => {
         serpent.sample(u * u * (3 - 2 * u), point);
         point.y += 0.12;
         token.holder.position.lerpVectors(start, point, Math.min(1, u * 6));
-        token.holder.rotation.set(u * Math.PI * 4, token.holder.rotation.y, 0);
         this.host.focus(token.holder.position);
       });
     }
-    token.holder.rotation.set(0, 0, 0);
-    sound.play('aftermath', this.tileSound(to));
-    await this.hop(token, token.holder.position, this.spot(to, i, positions), 0.3, 0.2);
-    this.clip(i, 'Idle');
-  }
-
-  private async knockback(attacker: number, victim: number, from: number, to: number, positions: number[]) {
-    const hitter = this.tokens[attacker], target = this.tokens[victim];
-    const home = hitter.holder.position.clone(), hit = target.holder.position.clone();
-    hitter.holder.rotation.y = Math.atan2(hit.x - home.x, hit.z - home.z);
-    this.clip(attacker, 'Attack_Slash');
-    await this.tweens.run(0.35, (u) => {
-      hitter.holder.position.lerpVectors(home, hit, Math.sin(u * Math.PI) * 0.7);
-      hitter.holder.position.y += Math.sin(u * Math.PI) * 0.6;
-      this.host.focus(hitter.holder.position);
-    });
-    sound.play('impact', this.tileSound(from));
-    this.host.shake(0.7);
-    this.clip(victim, 'Knockback_Fall');
-    positions[victim] = to;
-    const end = this.spot(to, victim, positions);
-    await this.tweens.run(0.95, (u) => {
-      target.holder.position.lerpVectors(hit, end, u);
-      target.holder.position.y += Math.sin(u * Math.PI) * 2.2;
-      target.holder.rotation.set(u * Math.PI * 4, target.holder.rotation.y, 0);
-      this.host.focus(target.holder.position);
-    });
-    target.holder.rotation.set(0, 0, 0);
-    this.clip(victim, 'Idle');
-    this.clip(attacker, 'Idle');
+    await this.hop(token, token.holder.position, landing, 0.3, 0.2);
   }
 
   update(dt: number, t: number, watch: THREE.Vector3) {
@@ -320,6 +353,9 @@ export class MatchStage {
     this.disposed = true;
     this.tweens.clear();
     this.throwing = null;
+    this.endScene();
+    cineStore.reset();
+    this.host.vfx.clearDecals();
     this.host.focus(null);
     this.tokens.forEach((t) => {
       t.rig?.dispose();

@@ -48,6 +48,11 @@ export class CameraDirector {
   private pinch = 0;
   private lastTap = 0;
   private abort = new AbortController();
+  private cineShot: { eye: THREE.Vector3; look: THREE.Vector3; speed: number } | null = null;
+  private eye = new THREE.Vector3();
+  private aim = new THREE.Vector3();
+  private returning = 0;
+  private cineness = 0;
   shakeScale = 0.7;
   /** Something to track during a move, and how tightly (0 = ignore, 1 = centre on it). */
   focus: THREE.Vector3 | null = null;
@@ -100,6 +105,21 @@ export class CameraDirector {
 
   reset() { this.user = { azimuth: 0, elevation: 0, zoom: 1 }; }
 
+  /** Take over the camera. `speed` sets how hard it whips toward the new framing. */
+  shot(eye: THREE.Vector3, look: THREE.Vector3, speed = 6) {
+    if (!this.cineShot) this.cineShot = { eye: eye.clone(), look: look.clone(), speed };
+    else {
+      this.cineShot.eye.copy(eye);
+      this.cineShot.look.copy(look);
+      this.cineShot.speed = speed;
+    }
+  }
+
+  release() {
+    if (this.cineShot) this.returning = 1;
+    this.cineShot = null;
+  }
+
   shake(amount: number) { this.trauma = Math.min(1, this.trauma + amount); }
 
   update(dt: number, width: number, height: number, instant = false) {
@@ -127,15 +147,37 @@ export class CameraDirector {
       c.target.y + Math.sin(c.elevation) * c.radius,
       c.target.z + Math.cos(c.azimuth) * flat,
     );
-    this.camera.lookAt(c.target);
+    const aspect = width / height;
+    const cine = this.cineShot;
+    if (cine) {
+      // Narrow screens stand further back so both fighters stay in frame.
+      const wide = cine.eye.clone().sub(cine.look).multiplyScalar(Math.max(1, 0.85 / aspect)).add(cine.look);
+      wide.y = Math.max(0.5, wide.y);
+      const s = 1 - Math.exp(-dt * cine.speed);
+      this.eye.lerp(wide, s);
+      this.aim.lerp(cine.look, s);
+    } else if (this.returning > 0) {
+      const s = 1 - Math.exp(-dt * 6);
+      this.eye.lerp(this.camera.position, s);
+      this.aim.lerp(c.target, s);
+      this.returning -= dt;
+    } else {
+      this.eye.copy(this.camera.position);
+      this.aim.copy(c.target);
+    }
+    this.cineness += ((cine ? 1 : 0) - this.cineness) * (1 - Math.exp(-dt * 6));
+    this.camera.position.copy(this.eye);
+    this.camera.lookAt(this.aim);
+    this.camera.fov = 38 + this.cineness * (aspect < 1 ? 14 : 4);
     if (this.trauma > 0) {
       const s = this.trauma * this.trauma * this.shakeScale * 0.18;
       this.camera.position.x += (Math.random() - 0.5) * s;
       this.camera.position.y += (Math.random() - 0.5) * s;
       this.trauma = Math.max(0, this.trauma - dt * 1.8);
     }
-    this.camera.aspect = width / height;
-    this.camera.setViewOffset(width, height, -c.offX * width, c.offY * height, width, height);
+    this.camera.aspect = aspect;
+    const framed = 1 - this.cineness; // cinematic shots are centred
+    this.camera.setViewOffset(width, height, -c.offX * width * framed, c.offY * height * framed, width, height);
   }
 
   dispose() { this.abort.abort(); }

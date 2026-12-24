@@ -7,7 +7,8 @@ import type { HeroId, Settings } from '../game/core/types';
 export type SfxId =
   | 'ui_hover' | 'ui_click' | 'ui_back' | 'ui_confirm'
   | `select_${HeroId}`
-  | 'dice_clatter' | 'dice_hit' | 'step' | 'trap' | 'anticipation' | 'impact' | 'aftermath' | 'ascend' | 'victory';
+  | 'dice_clatter' | 'dice_hit' | 'step' | 'trap' | 'anticipation' | 'impact' | 'aftermath' | 'ascend' | 'victory'
+  | 'venom' | 'crush' | 'heartbeat' | 'vortex' | 'spit' | 'firestorm' | 'shatter' | 'thunder' | 'slash';
 
 interface PlayOptions { pan?: number; gain?: number }
 interface Voice { out: AudioNode; t: number }
@@ -27,6 +28,10 @@ class SoundEngine {
   private ambientStops: Array<() => void> = [];
   private volumes: Pick<Settings, 'master' | 'sfx' | 'ambient' | 'muted'> = { master: 0.8, sfx: 0.9, ambient: 0.55, muted: false };
   private lastHover = 0;
+  private hushed = false;
+
+  /** Drops new sounds while a scene is being skipped. */
+  hush(on: boolean) { this.hushed = on; }
 
   /** Browsers only allow audio after a gesture, so call this from a pointer or key event. */
   unlock() {
@@ -75,7 +80,7 @@ class SoundEngine {
 
   play(id: SfxId, opts: PlayOptions = {}) {
     const ctx = this.ctx;
-    if (!ctx || this.volumes.muted) return;
+    if (!ctx || this.volumes.muted || this.hushed) return;
     if (id === 'ui_hover') {
       if (ctx.currentTime - this.lastHover < 0.06) return;
       this.lastHover = ctx.currentTime;
@@ -219,6 +224,47 @@ class SoundEngine {
       case 'ascend':
         [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => this.tone(v, 'triangle', f, f, 0.14, 0.01, 0.55, i * 0.09));
         this.hiss(v, 'bandpass', 600, 5000, 1.5, 0.2, 0.4, 0.4);
+        break;
+      case 'venom':
+        this.hiss(v, 'bandpass', 5200, 900, 2.5, 0.55, 0.01, 0.9);
+        this.tone(v, 'sawtooth', 340, 70, 0.14, 0.01, 0.35);
+        break;
+      case 'crush':
+        for (let i = 0; i < 9; i++) this.hiss(v, 'bandpass', 700 + Math.random() * 1800, 400, 5, 0.5, 0.001, 0.04, i * 0.022);
+        this.tone(v, 'sine', 70, 40, 0.8, 0.005, 0.6);
+        break;
+      case 'heartbeat':
+        this.tone(v, 'sine', 62, 42, 0.9, 0.008, 0.16);
+        this.tone(v, 'sine', 56, 40, 0.65, 0.008, 0.16, 0.19);
+        break;
+      case 'vortex':
+        this.hiss(v, 'bandpass', 180, 2600, 6, 0.55, 1.1, 0.25);
+        this.tone(v, 'sawtooth', 40, 190, 0.12, 1.1, 0.2);
+        break;
+      case 'spit':
+        this.hiss(v, 'lowpass', 2500, 150, 1, 0.7, 0.003, 0.45);
+        this.tone(v, 'sine', 220, 50, 0.6, 0.003, 0.4);
+        break;
+      case 'firestorm':
+        this.hiss(v, 'lowpass', 3200, 140, 0.8, 0.9, 0.01, 1.2);
+        this.tone(v, 'sine', 80, 40, 0.9, 0.004, 0.8);
+        for (let i = 0; i < 12; i++) this.hiss(v, 'highpass', 3000, 3000, 1, 0.14, 0.001, 0.02, 0.1 + Math.random() * 0.8);
+        break;
+      case 'shatter':
+        for (let i = 0; i < 16; i++) {
+          const f = 1600 + Math.random() * 3800;
+          this.tone(v, 'sine', f, f * 0.97, 0.09, 0.001, 0.12 + Math.random() * 0.3, Math.random() * 0.2);
+        }
+        this.hiss(v, 'highpass', 4000, 7000, 0.8, 0.55, 0.002, 0.25);
+        break;
+      case 'thunder':
+        this.hiss(v, 'highpass', 800, 5000, 0.6, 0.85, 0.001, 0.12);
+        this.hiss(v, 'lowpass', 700, 60, 0.8, 0.9, 0.04, 1.6, 0.05);
+        this.tone(v, 'square', 2400, 60, 0.16, 0.001, 0.18);
+        break;
+      case 'slash':
+        this.hiss(v, 'bandpass', 900, 6500, 3, 0.7, 0.09, 0.12);
+        this.tone(v, 'triangle', 1800, 300, 0.12, 0.002, 0.3, 0.08);
         break;
       case 'victory':
         [261.63, 329.63, 392, 523.25].forEach((f) => {

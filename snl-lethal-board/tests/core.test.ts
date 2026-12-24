@@ -5,6 +5,8 @@ import { layoutFor } from '../src/game/core/board';
 import { FACES, multiply, rotate, simulateThrow } from '../src/game/core/dicePhysics';
 import { applyMove, createMatch, nextRandom, type MatchState } from '../src/game/core/match';
 import type { GameMode, Personality, PlayerSlot, RuleSet } from '../src/game/core/types';
+import { layoutFor as tierLayout, snakeTier } from '../src/game/core/board';
+import { boltPath, branchingBolt } from '../src/game/vfx/lightning';
 
 const rules: RuleSet = { knockback: true, killScenes: 'off', trapTiles: true, hitstop: false, rerolls: true };
 const bots = (kinds: Personality[]): PlayerSlot[] =>
@@ -81,3 +83,26 @@ for (let seed = 1; seed <= 600; seed++) {
   longest = Math.max(longest, t.frames.length / 60);
 }
 console.log(`ok  600 throws landed correctly, longest ${longest.toFixed(1)}s`);
+
+// Snake tiers: only drops over 30 are Elders; the rest alternate so both lesser scenes show up.
+for (const mode of ['classic', 'quick', 'chaos', 'demo'] as const) {
+  const layout = tierLayout(mode);
+  const tiers = layout.snakes.map((snake) => snakeTier(snake, layout));
+  layout.snakes.forEach((snake, i) => assert.equal(tiers[i] === 'elder', snake.from - snake.to > 30, `${mode} ${snake.from}`));
+  assert.ok(tiers.includes('venom') && tiers.includes('coil'), `${mode} is missing a lesser scene`);
+}
+console.log('ok  snake tiers map to kill scenes');
+
+// Lightning: paths keep their endpoints, jitter stays bounded, branches start on the trunk.
+let seedB = 7;
+const rand = () => ((seedB = (seedB * 48271) % 2147483647) / 2147483647);
+const from: [number, number, number] = [0, 5, 0], to: [number, number, number] = [3, 0, 1];
+const path = boltPath(from, to, 1, 5, rand);
+assert.equal(path.length, 33);
+assert.deepEqual(path[0], from);
+assert.deepEqual(path[path.length - 1], to);
+const bolt = branchingBolt(from, to, rand);
+assert.equal(bolt.length, 5);
+for (const branch of bolt.slice(1)) assert.ok(bolt[0].some((p) => p.every((x, i) => x === branch[0][i])), 'branch is detached');
+assert.ok(bolt.flat(2).every(Number.isFinite));
+console.log('ok  lightning bolts are well formed');

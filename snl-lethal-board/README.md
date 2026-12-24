@@ -15,9 +15,26 @@ Open the printed address. To test on a phone, use the "Network" address on the s
 
     npm test
 
-Runs 1,000+ simulated matches, the bot reroll check and 600 dice throws.
+Runs 1,000+ simulated matches, the bot reroll check, 600 dice throws, snake tiers and lightning paths.
 
-## Phase 2 (this drop)
+## Phase 3 (this drop)
+
+Snake kill scenes, picked by the size of the snake:
+
+| Snake | Scene | Callout |
+| --- | --- | --- |
+| Hooded cobra (drop of 30 or less) | Venom Fang Strike | BITTEN! |
+| Heavy python (drop of 30 or less) | Serpent Coil Crush | CRUSHED! |
+| Elder (drop over 30) | Shadow Devour & Eject | DEVOURED! |
+
+- Knockback finishers: Fire Leap-Slam, Frost Shatter, Lightning Blink-Strike, Shadow Crescent Slash
+- Ladder ascend with energy beam and rune trail
+- Letterbox, camera whips, 120 ms hitstop then slow motion, white flash, chromatic pulse, cracked craters
+- Tap, click or press Space to skip a scene. It still ends in the right place.
+- "Kill scenes & finishers" setting: Cinematic, Fast (shorter, no camera work) or Off
+- Turning Hitstop off disables both the freeze and the white flash
+
+## Phase 2
 
 - Playable board: turns, snakes, ladders, traps, knockbacks, exact-finish bounce
 - Rigid-body die that lands on the value the seeded rules rolled
@@ -40,7 +57,7 @@ Runs 1,000+ simulated matches, the bot reroll check and 600 dice throws.
 - Serializable store (`src/state/gameStore.ts`) driven by plain-object actions
 - Sound engine with synthesized effects and optional file overrides
 
-Next: Phase 3 (kill scenes and finishers), Phase 4 (victory, history, `ASSETS_GUIDE.md`).
+Next: Phase 4 (victory screen, match history and badges, touch polish, `ASSETS_GUIDE.md`).
 
 ## Layout
 
@@ -48,11 +65,10 @@ Next: Phase 3 (kill scenes and finishers), Phase 4 (victory, history, `ASSETS_GU
     src/components/ui/    design system
     src/game/core/        pure rules and data (no rendering imports)
     src/game/scene/       procedural models and textures
-    src/game/             SceneManager, CameraDirector, VfxEngine, AssetManager
+    src/game/vfx/         effect shaders and lightning paths
+    src/game/             SceneManager, CameraDirector, VfxEngine, KillScenes, PostFx, AssetManager
     src/audio/            SoundEngine
-    src/state/            gameStore
-
-`KillScenes.ts` is added in Phase 3.
+    src/state/            gameStore, cineStore
 
 ## Optional assets
 

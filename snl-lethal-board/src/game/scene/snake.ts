@@ -3,7 +3,25 @@ import * as THREE from 'three';
 import { disposeTree } from './dispose';
 import type { PbrMaps } from './textures';
 
-export type SnakeKind = 'cobra' | 'viper';
+export type SnakeKind = 'cobra' | 'viper' | 'python' | 'elder';
+
+/** Scripted overrides used by kill scenes. All zero means the idle animation. */
+export interface SerpentPose {
+  lunge: number; // 0..1, how far the neck is pulled to `target`
+  target: THREE.Vector3;
+  coil: number; // 0..1, how tightly the front half wraps `coilCenter`
+  coilCenter: THREE.Vector3;
+  coilRadius: number;
+  jaw: number; // 0..1 extra gape
+  headScale: number;
+  glow: number;
+  hood: number;
+}
+
+const restingPose = (): SerpentPose => ({
+  lunge: 0, target: new THREE.Vector3(), coil: 0, coilCenter: new THREE.Vector3(), coilRadius: 0.42,
+  jaw: 0, headScale: 1, glow: 0, hood: 0,
+});
 export interface SerpentOptions {
   points: THREE.Vector3[]; // head first, tail last
   radius: number;
@@ -25,6 +43,8 @@ export class Serpent {
   private jaw = new THREE.Group();
   private tongue = new THREE.Group();
   private bodyMat: THREE.MeshStandardMaterial;
+  private skin!: THREE.MeshStandardMaterial;
+  pose = restingPose();
   private eyeMat: THREE.MeshStandardMaterial;
   private geometry = new THREE.BufferGeometry();
   private base: THREE.Vector3[];
@@ -39,6 +59,7 @@ export class Serpent {
       color: opts.color, map: opts.scales.map, normalMap: opts.scales.normalMap,
       roughnessMap: opts.scales.roughnessMap, metalness: 0.25, vertexColors: true,
       normalScale: new THREE.Vector2(1.1, 1.1),
+      emissive: opts.eye, emissiveMap: opts.scales.map, emissiveIntensity: 0,
     });
     this.eyeMat = new THREE.MeshStandardMaterial({ color: 0x050505, emissive: opts.eye, emissiveIntensity: 3, roughness: 0.15 });
 
@@ -55,7 +76,7 @@ export class Serpent {
 
   private hoodAt(s: number) {
     if (this.opts.kind !== 'cobra') return 1;
-    return 1 + 1.9 * Math.exp(-(((s - 0.085) / 0.055) ** 2));
+    return 1 + (1.9 + this.pose.hood) * Math.exp(-(((s - 0.085) / 0.055) ** 2));
   }
 
   private buildBody() {
@@ -93,7 +114,7 @@ export class Serpent {
 
   private buildHead() {
     const r = this.opts.radius;
-    const skin = this.bodyMat.clone();
+    const skin = (this.skin = this.bodyMat.clone());
     skin.vertexColors = false;
     const ivory = new THREE.MeshStandardMaterial({ color: 0xf2e6c8, roughness: 0.25, metalness: 0.1 });
     const mouth = new THREE.MeshStandardMaterial({ color: 0x5a0d14, roughness: 0.45, emissive: 0x220004 });
@@ -163,12 +184,21 @@ export class Serpent {
     return out.lerpVectors(this.spine[i], this.spine[i + 1], f - i);
   }
 
+  resetPose() { this.pose = restingPose(); }
+
+  /** Where the mouth currently is, in world space. */
+  mouth(out: THREE.Vector3) {
+    return this.head.localToWorld(out.set(0, 0, this.opts.radius * 1.8));
+  }
+
   setColors(color: number, eye: number) {
     this.group.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
       if (m?.map) m.color.setHex(color);
     });
     this.eyeMat.emissive.setHex(eye);
+    this.bodyMat.emissive.setHex(eye);
+    this.skin.emissive.setHex(eye);
   }
 
   update(t: number, lookAt: THREE.Vector3 | null) {
@@ -184,6 +214,8 @@ export class Serpent {
       this.spine[i].copy(this.base[i]).addScaledVector(side, Math.sin(s * 13 - t * 1.7 + phase) * amp);
       this.spine[i].y += Math.sin(t * 1.3 + phase) * wave * 0.5 * Math.max(0, 1 - s * 4);
     }
+
+    this.applyPose(t);
 
     const pos = this.geometry.attributes.position as THREE.BufferAttribute;
     const nor = this.geometry.attributes.normal as THREE.BufferAttribute;
@@ -216,18 +248,49 @@ export class Serpent {
     // Head follows the neck, turning part-way toward whatever it is watching.
     this.head.position.copy(this.spine[0]);
     tan.subVectors(this.spine[0], this.spine[5]).normalize();
-    if (lookAt) {
+    const p = this.pose;
+    const striking = Math.max(p.lunge, p.coil);
+    if (striking > 0.05) {
+      // Face the victim while a scene is driving the body.
+      look.subVectors(p.coil > p.lunge ? p.coilCenter : p.target, this.spine[0]);
+      if (look.lengthSq() > 0.04) tan.lerp(look.normalize(), striking).normalize();
+    } else if (lookAt) {
       look.subVectors(lookAt, this.spine[0]).normalize();
       tan.lerp(look, 0.4).normalize();
     }
-    tan.y = THREE.MathUtils.clamp(tan.y, -0.35, 0.35);
+    const tilt = 0.35 + striking * 0.55;
+    tan.y = THREE.MathUtils.clamp(tan.y, -tilt, tilt);
+    this.head.scale.setScalar(p.headScale);
     this.head.lookAt(look.copy(this.spine[0]).add(tan));
     const hiss = Math.max(0, Math.sin(t * 0.7 + phase) - 0.75) * 4;
-    this.jaw.rotation.x = 0.16 + hiss * 0.55 + Math.sin(t * 2 + phase) * 0.03;
+    this.jaw.rotation.x = 0.16 + Math.max(hiss * 0.55, p.jaw * 1.25, p.lunge * 0.7) + Math.sin(t * 2 + phase) * 0.03;
     const flick = Math.max(0, Math.sin(t * 3.1 + phase * 2));
     this.tongue.scale.z = flick > 0.2 ? 0.4 + flick * Math.abs(Math.sin(t * 24)) : 0.01;
     // Blink by dimming the glow briefly.
-    this.eyeMat.emissiveIntensity = Math.sin(t * 0.9 + phase * 3) > 0.992 ? 0.1 : 3;
+    this.eyeMat.emissiveIntensity = Math.sin(t * 0.9 + phase * 3) > 0.992 && !p.glow ? 0.1 : 3 + p.glow * 4;
+    this.bodyMat.emissiveIntensity = this.skin.emissiveIntensity = p.glow * 0.9;
+  }
+
+  /** Bends the idle spine toward the scripted coil and lunge. */
+  private applyPose(t: number) {
+    const p = this.pose;
+    if (p.coil > 0.001) {
+      const length = 72;
+      for (let i = 0; i < length; i++) {
+        const h = i / length;
+        const a = h * Math.PI * 5 + this.opts.phase + t * 1.5;
+        this.tmp.look.set(
+          p.coilCenter.x + Math.cos(a) * p.coilRadius,
+          p.coilCenter.y + 1.05 - h * 0.95,
+          p.coilCenter.z + Math.sin(a) * p.coilRadius);
+        this.spine[i].lerp(this.tmp.look, p.coil * (1 - THREE.MathUtils.smoothstep(h, 0.8, 1)));
+      }
+    }
+    if (p.lunge > 0.001) {
+      const neck = 36;
+      const delta = this.tmp.look.subVectors(p.target, this.spine[0]);
+      for (let i = 0; i < neck; i++) this.spine[i].addScaledVector(delta, p.lunge * (1 - i / neck) ** 2);
+    }
   }
 
   dispose() {

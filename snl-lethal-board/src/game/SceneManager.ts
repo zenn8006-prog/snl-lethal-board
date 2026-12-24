@@ -4,10 +4,11 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { PostFx } from './PostFx';
 import { AssetManager, type ModelInstance } from './AssetManager';
 import { CameraDirector, PEDESTAL, type View } from './CameraDirector';
 import { VfxEngine, type Aura } from './VfxEngine';
-import { layoutFor, tilePosition, type BoardLayout } from './core/board';
+import { layoutFor, snakeTier, tilePosition, type BoardLayout } from './core/board';
 import { HEROES } from './core/heroes';
 import { QUALITY } from './core/quality';
 import { THEMES, type ThemeDef } from './core/themes';
@@ -15,7 +16,7 @@ import type { GameState, HeroId, Quality, ThemeId } from './core/types';
 import { disposeTree } from './scene/dispose';
 import { buildHero, type HeroRig } from './scene/hero';
 import { MatchStage } from './scene/stage';
-import { Serpent } from './scene/snake';
+import { Serpent, type SnakeKind } from './scene/snake';
 import { buildTemple, TILE_TOP } from './scene/temple';
 import { disposeMaps, makeScales, makeStone } from './scene/textures';
 
@@ -30,7 +31,10 @@ export class SceneManager {
   private scales = makeScales();
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
-  private useBloom = true;
+  private post = new PostFx();
+  private duelLight = new THREE.PointLight(0xffffff, 0, 7, 1.4); // always present, so no shader recompiles
+  private freeze = 0;
+  private slow = 0;
   private environment: THREE.WebGLRenderTarget;
   private key = new THREE.DirectionalLight(0xffffff, 2.6);
   private rim = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -95,7 +99,7 @@ export class SceneManager {
 
     this.lava = this.vfx.createLava(theme);
     this.embers = this.vfx.createEmbers(900, theme.abyssHot);
-    this.scene.add(this.lava.mesh, this.embers);
+    this.scene.add(this.lava.mesh, this.embers, this.vfx.layer, this.duelLight);
     this.aura = this.vfx.createAura(HEROES[state.players[0].heroId].color);
     this.buildPedestal(theme);
     this.buildBoard(layoutFor(state.config.mode), theme);
@@ -105,6 +109,7 @@ export class SceneManager {
     // Threshold near 1 means only HDR sources bloom: lava, fire, runes, eyes, blades.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.65, 0.5, 0.92);
     this.composer.addPass(this.bloom);
+    this.composer.addPass(this.post.pass);
     this.composer.addPass(new OutputPass());
 
     window.addEventListener('pointermove', (e) => {
@@ -178,8 +183,8 @@ export class SceneManager {
     this.temple = buildTemple(layout, theme, this.stone, this.vfx);
     this.scene.add(this.temple.group);
 
-    const make = (points: THREE.Vector3[], i: number, radius: number, wave: number) =>
-      new Serpent({ points, radius, wave, kind: i % 2 ? 'viper' : 'cobra', color: theme.snake, eye: theme.snakeEye, scales: this.scales, phase: i * 2.1 });
+    const make = (points: THREE.Vector3[], i: number, radius: number, wave: number, kind: SnakeKind = i % 2 ? 'viper' : 'cobra') =>
+      new Serpent({ points, radius, wave, kind, color: theme.snake, eye: theme.snakeEye, scales: this.scales, phase: i * 2.1 });
 
     // Board snakes run from their head tile (raised) down to their tail tile.
     this.serpentByHead.clear();
@@ -190,7 +195,10 @@ export class SceneManager {
       const at = (u: number, sway: number, y: number) => head.clone().lerp(tail, u).addScaledVector(side, sway).setY(y);
       // Short snakes get a narrower wiggle so they don't knot up.
       const k = Math.min(1, head.distanceTo(tail) / 6);
-      const serpent = make([head, at(0.1, 0.2 * k, 0.75), at(0.24, 0.6 * k, 0.32), at(0.45, -0.6 * k, 0.32), at(0.66, 0.5 * k, 0.28), at(0.85, -0.25 * k, 0.24), tail], i, 0.13, 0.06);
+      // Body shape shows which kill to expect: hooded cobra, heavy boa, or a huge Elder.
+      const tier = snakeTier(jump, layout);
+      const [kind, radius]: [SnakeKind, number] = tier === 'elder' ? ['elder', 0.17] : tier === 'coil' ? ['python', 0.15] : ['cobra', 0.12];
+      const serpent = make([head, at(0.1, 0.2 * k, 0.75), at(0.24, 0.6 * k, 0.32), at(0.45, -0.6 * k, 0.32), at(0.66, 0.5 * k, 0.28), at(0.85, -0.25 * k, 0.24), tail], i, radius, 0.06, kind);
       this.serpentByHead.set(jump.from, serpent);
       return serpent;
     });
@@ -223,7 +231,12 @@ export class SceneManager {
   private applyQuality(quality: Quality) {
     const q = QUALITY[quality];
     this.quality = quality;
-    this.useBloom = q.bloom;
+    this.bloom.enabled = q.bloom;
+    // Anti-aliasing lives on the composer's buffers; reallocate them when it changes.
+    for (const target of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      target.samples = quality === 'balanced' ? 0 : 4;
+      target.dispose();
+    }
     this.embers.geometry.setDrawRange(0, q.embers);
     this.key.shadow.mapSize.set(q.shadowMap, q.shadowMap);
     this.key.shadow.map?.dispose();
@@ -301,14 +314,24 @@ export class SceneManager {
       this.stage = new MatchStage({
         scene: this.scene, assets: this.assets, wear: this.stone,
         serpentFor: (tile) => this.serpentByHead.get(tile),
+        vfx: this.vfx, post: this.post, camera: this.director,
         focus: (p) => { this.director.focus = p; },
         shake: (amount) => this.director.shake(amount),
+        hitstop: () => { this.freeze = 0.12; this.slow = 0.4; }, // 120 ms freeze, then slow motion
+        calm: () => { this.freeze = this.slow = 0; },
+        spotlight: (at, color = 0xffffff) => {
+          this.duelLight.intensity = at ? 14 : 0;
+          if (!at) return;
+          this.duelLight.position.copy(at);
+          this.duelLight.color.setHex(color);
+        },
       }, match, match.players.map((p) => HEROES[p.heroId].color));
     }
     this.stage!.sync(match);
   }
 
   private clearStage() {
+    this.freeze = this.slow = 0;
     this.stage?.dispose();
     this.stage = null;
     this.stageId = null;
@@ -334,7 +357,14 @@ export class SceneManager {
 
   private frame() {
     const real = Math.min(0.05, this.clock.getDelta());
-    const dt = this.paused ? 0 : real * this.timeScale;
+    let dt = this.paused ? 0 : real * this.timeScale;
+    if (this.freeze > 0) {
+      if (!this.paused) this.freeze -= real;
+      dt = 0;
+    } else if (this.slow > 0) {
+      if (!this.paused) this.slow -= real;
+      dt *= 0.35;
+    }
     const t = (this.time += this.paused ? 0 : real);
     this.director.update(real, this.size.w, this.size.h, this.first);
     this.first = false;
@@ -343,18 +373,19 @@ export class SceneManager {
     this.heroLook.set(this.pointer.x * 1.5, this.pointer.y, -1.5).applyMatrix4(this.camera.matrixWorld);
     // Fog thins as the camera pulls back, so phone framing stays readable.
     (this.scene.fog as THREE.FogExp2).density = Math.min(0.018, 0.34 / this.director.distance);
-    this.vfx.update(t, this.camera);
+    this.vfx.update(t, this.camera, dt);
+    this.post.update(this.paused ? 0 : real);
     this.temple.update(t);
-    // On Balanced, serpents deform every other frame.
-    if (this.quality !== 'balanced' || (this.tick++ & 1) === 0) for (const s of this.serpents) s.update(t, this.look);
     this.stage?.update(dt, t, this.camera.position);
+    // On Balanced, idle serpents deform every other frame.
+    const half = this.quality === 'balanced' && (this.tick++ & 1) === 1;
+    for (const s of this.serpents) if (!half || s.pose.lunge || s.pose.coil) s.update(t, this.look);
     if (this.pedestal.visible) {
       this.turntable.rotation.y += dt * 0.35;
       this.heroRig?.update(t, this.heroLook);
       this.heroModel?.animator.update(dt);
     }
-    if (this.useBloom) this.composer.render(dt);
-    else this.renderer.render(this.scene, this.camera);
+    this.composer.render(real);
   }
 
   dispose() {
@@ -374,6 +405,7 @@ export class SceneManager {
     disposeMaps(this.stone);
     disposeMaps(this.scales);
     this.environment.dispose();
+    this.vfx.dispose();
     this.key.shadow.map?.dispose();
     this.composer.passes.forEach((p) => p.dispose());
     this.composer.dispose();
