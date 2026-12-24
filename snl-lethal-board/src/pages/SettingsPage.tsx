@@ -27,7 +27,7 @@ export function SettingsPage() {
           <Label>Controls</Label>
           <ul className="space-y-1 text-sm text-white/70">
             <li><b>Drag</b> orbit · <b>Pinch / wheel</b> zoom · <b>Double-tap</b> or <b>R</b> reset camera</li>
-            <li><b>M</b> mute · <b>Esc</b> go back</li>
+            <li><b>Space</b> roll or keep · <b>M</b> mute · <b>Esc</b> pause or go back</li>
           </ul>
         </div>
       </Sheet>

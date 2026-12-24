@@ -6,6 +6,7 @@ import type { SceneManager } from './game/SceneManager';
 import { HEROES } from './game/core/heroes';
 import { THEMES } from './game/core/themes';
 import type { Screen } from './game/core/types';
+import { GamePage } from './pages/GamePage';
 import { HeroSelectPage } from './pages/HeroSelectPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
@@ -13,17 +14,21 @@ import { StatsPage } from './pages/StatsPage';
 import { TitlePage } from './pages/TitlePage';
 import { gameStore, useGame } from './state/gameStore';
 
-const PAGES: Record<Screen, ComponentType> = {
+const PAGES: Record<Exclude<Screen, 'game'>, ComponentType> = {
   title: TitlePage, setup: SetupPage, heroes: HeroSelectPage, settings: SettingsPage, stats: StatsPage,
 };
-const BACK: Record<Screen, Screen> = { title: 'title', setup: 'title', heroes: 'setup', settings: 'title', stats: 'title' };
+const BACK: Record<Screen, Screen> = { title: 'title', setup: 'title', heroes: 'setup', game: 'game', settings: 'title', stats: 'title' };
 
 export default function App() {
   const screen = useGame((s) => s.screen);
   const settings = useGame((s) => s.settings);
-  const accent = useGame((s) => (s.screen === 'heroes' ? HEROES[s.players[s.activeSlot].heroId].accent : THEMES[s.config.theme].accent));
+  const accent = useGame((s) => {
+    if (s.screen === 'heroes') return HEROES[s.players[s.activeSlot].heroId].accent;
+    if (s.screen === 'game' && s.match) return HEROES[s.match.players[s.match.turn].heroId].accent;
+    return THEMES[s.config.theme].accent;
+  });
   const scene = useRef<SceneManager | null>(null);
-  const Current = PAGES[screen];
+  const Current = screen === 'game' ? null : PAGES[screen];
 
   useEffect(() => sound.applyVolumes(settings), [settings]);
 
@@ -35,7 +40,7 @@ export default function App() {
       const s = gameStore.getState();
       if (e.code === 'KeyR') scene.current?.resetCamera();
       if (e.code === 'KeyM') gameStore.dispatch({ type: 'settings', patch: { muted: !s.settings.muted } });
-      if (e.code === 'Escape' && s.screen !== 'title') {
+      if (e.code === 'Escape' && s.screen !== 'title' && s.screen !== 'game') { // in a match Esc pauses
         sound.play('ui_back');
         gameStore.dispatch({ type: 'navigate', screen: BACK[s.screen] });
       }
@@ -57,7 +62,7 @@ export default function App() {
       <SceneCanvas sceneRef={scene} />
       <div className="vignette pointer-events-none absolute inset-0" />
       <AnimatePresence mode="wait">
-        <Current key={screen} />
+        {Current ? <Current key={screen} /> : <GamePage key="game" scene={scene} />}
       </AnimatePresence>
     </div>
   );

@@ -74,6 +74,7 @@ export function SetupPage() {
           <Label>Rules</Label>
           <Toggle label="Knockback kill" on={config.rules.knockback} onChange={(knockback) => dispatch({ type: 'rules', patch: { knockback } })} />
           <Toggle label="Trap tiles" on={config.rules.trapTiles} locked={config.mode === 'chaos'} onChange={(trapTiles) => dispatch({ type: 'rules', patch: { trapTiles } })} />
+          <Toggle label="Fate rerolls · 3 each" on={config.rules.rerolls} onChange={(rerolls) => dispatch({ type: 'rules', patch: { rerolls } })} />
           <Toggle label="Hitstop slow-mo" on={config.rules.hitstop} onChange={(hitstop) => dispatch({ type: 'rules', patch: { hitstop } })} />
           <Label>Snake kill scenes</Label>
           <Choices<KillSceneMode>

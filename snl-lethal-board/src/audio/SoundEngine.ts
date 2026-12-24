@@ -7,7 +7,7 @@ import type { HeroId, Settings } from '../game/core/types';
 export type SfxId =
   | 'ui_hover' | 'ui_click' | 'ui_back' | 'ui_confirm'
   | `select_${HeroId}`
-  | 'dice_clatter' | 'anticipation' | 'impact' | 'aftermath' | 'ascend' | 'victory';
+  | 'dice_clatter' | 'dice_hit' | 'step' | 'trap' | 'anticipation' | 'impact' | 'aftermath' | 'ascend' | 'victory';
 
 interface PlayOptions { pan?: number; gain?: number }
 interface Voice { out: AudioNode; t: number }
@@ -187,6 +187,19 @@ class SoundEngine {
           this.tone(v, 'triangle', 700 + Math.random() * 500, 250, 0.22 * (1 - i / 8), 0.002, 0.045, d);
           this.hiss(v, 'bandpass', 2500, 1800, 2, 0.2 * (1 - i / 8), 0.002, 0.04, d);
         }
+        break;
+      case 'dice_hit':
+        this.tone(v, 'triangle', 650 + Math.random() * 350, 220, 0.35, 0.001, 0.06);
+        this.hiss(v, 'bandpass', 2300, 1500, 2, 0.3, 0.001, 0.05);
+        break;
+      case 'step':
+        this.tone(v, 'sine', 150 + Math.random() * 30, 60, 0.3, 0.002, 0.09);
+        this.hiss(v, 'lowpass', 900, 300, 0.7, 0.14, 0.002, 0.07);
+        break;
+      case 'trap':
+        this.tone(v, 'square', 220, 110, 0.14, 0.002, 0.18);
+        this.hiss(v, 'highpass', 5000, 2000, 1, 0.35, 0.002, 0.2);
+        this.tone(v, 'sine', 80, 40, 0.6, 0.004, 0.35);
         break;
       case 'anticipation':
         this.tone(v, 'sine', 30, 75, 0.7, 1.0, 0.15);

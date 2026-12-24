@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { HERO_ORDER } from '../game/core/heroes';
 import { THEMES } from '../game/core/themes';
 import { detectQuality } from '../game/core/quality';
+import { applyMove, createMatch, type MatchMove } from '../game/core/match';
 import type {
   GameState, HeroId, MatchConfig, Personality, PlayerSlot, RuleSet, Screen, Settings, SlotId,
 } from '../game/core/types';
@@ -17,7 +18,10 @@ export type Action =
   | { type: 'selectSlot'; index: number }
   | { type: 'assignHero'; index: number; heroId: HeroId }
   | { type: 'personality'; index: number; personality: Personality }
-  | { type: 'settings'; patch: Partial<Settings> };
+  | { type: 'settings'; patch: Partial<Settings> }
+  | { type: 'startMatch' }
+  | { type: 'quitMatch' }
+  | { type: 'move'; move: MatchMove };
 
 const SLOT_IDS: SlotId[] = ['P1', 'P2', 'P3', 'P4'];
 const BOT_DEFAULTS: Personality[] = ['aggressor', 'tactical', 'nightmare', 'aggressor'];
@@ -78,6 +82,21 @@ export function reduce(state: GameState, action: Action): GameState {
       };
     case 'settings':
       return { ...state, settings: { ...state.settings, ...action.patch } };
+    case 'startMatch': {
+      const { mode, rules } = state.config;
+      // Advancing the seed makes a rematch play out differently while staying reproducible.
+      const seed = (Math.imul(state.seed, 48271) + 1) >>> 0;
+      const id = (state.match?.id ?? 0) + 1;
+      return { ...state, seed, screen: 'game', match: createMatch(id, seed, mode, rules, state.players) };
+    }
+    case 'quitMatch':
+      // The finished match stays so its id keeps counting up; leaving the screen clears the stage.
+      return { ...state, screen: 'title', activeSlot: 0 };
+    case 'move': {
+      if (!state.match) return state;
+      const match = applyMove(state.match, action.move);
+      return match === state.match ? state : { ...state, match };
+    }
   }
 }
 
@@ -86,7 +105,7 @@ const STORAGE_KEY = 'snl-lethal-board/v1';
 function defaults(): GameState {
   const config: MatchConfig = {
     mode: 'classic', playStyle: 'vsComputer', botCount: 1, humanCount: 2, theme: 'obsidian',
-    rules: { knockback: true, killScenes: 'cinematic', trapTiles: false, hitstop: true },
+    rules: { knockback: true, killScenes: 'cinematic', trapTiles: false, hitstop: true, rerolls: true },
   };
   return {
     version: 1,
@@ -95,7 +114,10 @@ function defaults(): GameState {
     config,
     players: buildRoster(config, []),
     activeSlot: 0,
-    settings: { master: 0.8, sfx: 0.9, ambient: 0.55, muted: false, quality: detectQuality(), cameraShake: 0.7 },
+    match: null,
+    settings: {
+      master: 0.8, sfx: 0.9, ambient: 0.55, muted: false, quality: detectQuality(), cameraShake: 0.7, speed: 'normal',
+    },
   };
 }
 

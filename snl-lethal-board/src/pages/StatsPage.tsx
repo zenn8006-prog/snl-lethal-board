@@ -14,7 +14,7 @@ export function StatsPage() {
       <Sheet title="Stats" onBack={() => gameStore.dispatch({ type: 'navigate', screen: 'title' })}>
         <div>
           <Label>Match history</Label>
-          <p className="text-sm text-white/65">No battles recorded. Matches are tracked once the board opens.</p>
+          <p className="text-sm text-white/65">No battles recorded. Match history is saved from Phase 4.</p>
         </div>
         <div>
           <Label>Kill badges</Label>

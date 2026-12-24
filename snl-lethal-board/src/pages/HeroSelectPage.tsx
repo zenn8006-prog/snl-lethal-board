@@ -1,17 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { useState } from 'react';
 import { panForX, sound } from '../audio/SoundEngine';
 import { Choices, ForgeButton, Label, Page, Sheet, spring } from '../components/ui/kit';
 import { HEROES, HERO_ORDER, PERSONALITIES } from '../game/core/heroes';
-import { THEMES } from '../game/core/themes';
 import type { HeroId, Personality } from '../game/core/types';
 import { gameStore, useGame } from '../state/gameStore';
 
 export function HeroSelectPage() {
   const players = useGame((s) => s.players);
   const active = useGame((s) => s.activeSlot);
-  const config = useGame((s) => s.config);
-  const [sealed, setSealed] = useState(false);
   const { dispatch } = gameStore;
   const player = players[active];
   const hero = HEROES[player.heroId];
@@ -29,8 +25,8 @@ export function HeroSelectPage() {
         top="50%"
         onBack={() => dispatch({ type: 'navigate', screen: 'setup' })}
         footer={
-          <ForgeButton primary className="w-full" onClick={() => { sound.play('ui_confirm'); setSealed(true); }}>
-            Seal the pact
+          <ForgeButton primary className="w-full" onClick={() => { sound.play('ui_confirm'); dispatch({ type: 'startMatch' }); }}>
+            Enter the board
           </ForgeButton>
         }
       >
@@ -108,32 +104,6 @@ export function HeroSelectPage() {
         )}
       </Sheet>
 
-      <AnimatePresence>
-        {sealed && (
-          <motion.div
-            className="pointer-events-auto absolute inset-0 z-10 grid place-items-center bg-black/65 p-4"
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          >
-            <motion.div role="dialog" aria-modal="true" className="glass w-full max-w-sm p-5 text-center"
-              initial={{ scale: 0.85, y: 20 }} animate={{ scale: 1, y: 0 }} transition={spring}>
-              <h2 className="metal-text text-3xl">PACT SEALED</h2>
-              <p className="mt-1 font-ui tracking-widest text-white/70 uppercase">{THEMES[config.theme].name}</p>
-              <ul className="my-3 space-y-1 font-ui font-semibold">
-                {players.map((p) => (
-                  <li key={p.id} style={{ color: HEROES[p.heroId].accent }}>
-                    {p.id} · {HEROES[p.heroId].name} · {p.personality ? `${PERSONALITIES[p.personality].name} AI` : 'Human'}
-                  </li>
-                ))}
-              </ul>
-              <p className="mb-4 text-sm text-white/65">Your match is saved. The playable board, dice and turns arrive in Phase 2.</p>
-              <div className="flex justify-center gap-2">
-                <ForgeButton quiet onClick={() => setSealed(false)}>Change</ForgeButton>
-                <ForgeButton primary onClick={() => dispatch({ type: 'navigate', screen: 'title' })}>Title</ForgeButton>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </Page>
   );
 }

@@ -14,6 +14,7 @@ import { THEMES, type ThemeDef } from './core/themes';
 import type { GameState, HeroId, Quality, ThemeId } from './core/types';
 import { disposeTree } from './scene/dispose';
 import { buildHero, type HeroRig } from './scene/hero';
+import { MatchStage } from './scene/stage';
 import { Serpent } from './scene/snake';
 import { buildTemple, TILE_TOP } from './scene/temple';
 import { disposeMaps, makeScales, makeStone } from './scene/textures';
@@ -38,6 +39,13 @@ export class SceneManager {
   private embers: THREE.Points;
   private temple!: ReturnType<typeof buildTemple>;
   private serpents: Serpent[] = [];
+  private serpentByHead = new Map<number, Serpent>();
+  private stage: MatchStage | null = null;
+  private stageId: number | null = null;
+  private timeScale = 1;
+  private paused = false;
+  private time = 0;
+  private tick = 0;
   private layout!: BoardLayout;
   private pedestal = new THREE.Group();
   private turntable = new THREE.Group();
@@ -163,6 +171,7 @@ export class SceneManager {
   }
 
   private buildBoard(layout: BoardLayout, theme: ThemeDef) {
+    this.clearStage();
     this.temple?.dispose();
     this.serpents.forEach((s) => s.dispose());
     this.layout = layout;
@@ -173,12 +182,17 @@ export class SceneManager {
       new Serpent({ points, radius, wave, kind: i % 2 ? 'viper' : 'cobra', color: theme.snake, eye: theme.snakeEye, scales: this.scales, phase: i * 2.1 });
 
     // Board snakes run from their head tile (raised) down to their tail tile.
-    this.serpents = layout.snakes.slice(0, 4).map((jump, i) => {
+    this.serpentByHead.clear();
+    this.serpents = layout.snakes.map((jump, i) => {
       const a = tilePosition(jump.from, layout), b = tilePosition(jump.to, layout);
       const head = new THREE.Vector3(a.x, 1.15, a.z), tail = new THREE.Vector3(b.x, TILE_TOP + 0.06, b.z);
       const side = tail.clone().sub(head).setY(0).normalize().cross(new THREE.Vector3(0, 1, 0));
       const at = (u: number, sway: number, y: number) => head.clone().lerp(tail, u).addScaledVector(side, sway).setY(y);
-      return make([head, at(0.1, 0.2, 0.75), at(0.24, 0.7, 0.34), at(0.45, -0.7, 0.34), at(0.66, 0.6, 0.3), at(0.85, -0.3, 0.25), tail], i, 0.17, 0.07);
+      // Short snakes get a narrower wiggle so they don't knot up.
+      const k = Math.min(1, head.distanceTo(tail) / 6);
+      const serpent = make([head, at(0.1, 0.2 * k, 0.75), at(0.24, 0.6 * k, 0.32), at(0.45, -0.6 * k, 0.32), at(0.66, 0.5 * k, 0.28), at(0.85, -0.25 * k, 0.24), tail], i, 0.13, 0.06);
+      this.serpentByHead.set(jump.from, serpent);
+      return serpent;
     });
 
     // Two great serpents coiled around the rear pillars.
@@ -259,8 +273,12 @@ export class SceneManager {
       this.applyTheme(THEMES[this.themeId]);
     }
     if (state.settings.quality !== this.quality) this.applyQuality(state.settings.quality);
-    const view: View = state.screen === 'title' ? 'title' : state.screen === 'heroes' ? 'heroes' : 'setup';
+    const view: View = state.screen === 'title' || state.screen === 'heroes' || state.screen === 'game' ? state.screen : 'setup';
     this.director.setView(view);
+    const speed = state.settings.speed;
+    this.timeScale = speed === 'fast' ? 2 : speed === 'cinematic' ? 0.85 : 1;
+    this.director.focusStrength = speed === 'cinematic' ? 0.75 : speed === 'fast' ? 0.12 : 0.3;
+    this.syncStage(state);
     this.director.shakeScale = state.settings.cameraShake;
     this.pedestal.visible = view === 'heroes';
     const id = state.players[state.activeSlot]?.heroId ?? state.players[0].heroId;
@@ -270,6 +288,36 @@ export class SceneManager {
       if (changed && view === 'heroes') this.director.shake(0.45);
     }
   }
+
+  private syncStage(state: GameState) {
+    const match = state.screen === 'game' ? state.match : null;
+    if (!match) {
+      this.clearStage();
+      return;
+    }
+    if (match.id !== this.stageId) {
+      this.clearStage();
+      this.stageId = match.id;
+      this.stage = new MatchStage({
+        scene: this.scene, assets: this.assets, wear: this.stone,
+        serpentFor: (tile) => this.serpentByHead.get(tile),
+        focus: (p) => { this.director.focus = p; },
+        shake: (amount) => this.director.shake(amount),
+      }, match, match.players.map((p) => HEROES[p.heroId].color));
+    }
+    this.stage!.sync(match);
+  }
+
+  private clearStage() {
+    this.stage?.dispose();
+    this.stage = null;
+    this.stageId = null;
+  }
+
+  /** The match on screen, if any. */
+  get match() { return this.stage; }
+
+  setPaused(paused: boolean) { this.paused = paused; }
 
   resetCamera() { this.director.reset(); }
 
@@ -285,9 +333,10 @@ export class SceneManager {
   }
 
   private frame() {
-    const dt = Math.min(0.05, this.clock.getDelta());
-    const t = this.clock.elapsedTime;
-    this.director.update(dt, this.size.w, this.size.h, this.first);
+    const real = Math.min(0.05, this.clock.getDelta());
+    const dt = this.paused ? 0 : real * this.timeScale;
+    const t = (this.time += this.paused ? 0 : real);
+    this.director.update(real, this.size.w, this.size.h, this.first);
     this.first = false;
     // Creatures watch a point between the camera and the player's cursor.
     this.look.set(this.pointer.x * 4, this.pointer.y * 3, -6).applyMatrix4(this.camera.matrixWorld);
@@ -296,7 +345,9 @@ export class SceneManager {
     (this.scene.fog as THREE.FogExp2).density = Math.min(0.018, 0.34 / this.director.distance);
     this.vfx.update(t, this.camera);
     this.temple.update(t);
-    for (const s of this.serpents) s.update(t, this.look);
+    // On Balanced, serpents deform every other frame.
+    if (this.quality !== 'balanced' || (this.tick++ & 1) === 0) for (const s of this.serpents) s.update(t, this.look);
+    this.stage?.update(dt, t, this.camera.position);
     if (this.pedestal.visible) {
       this.turntable.rotation.y += dt * 0.35;
       this.heroRig?.update(t, this.heroLook);
@@ -312,6 +363,7 @@ export class SceneManager {
     this.observer.disconnect();
     this.abort.abort();
     this.director.dispose();
+    this.clearStage();
     this.clearHero();
     void this.assets.dispose();
     this.temple.dispose();

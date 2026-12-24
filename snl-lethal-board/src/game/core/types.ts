@@ -1,5 +1,8 @@
+import type { MatchState } from './match';
+
 /** Every type here is plain JSON so match state can be sent over a socket unchanged. */
-export type Screen = 'title' | 'setup' | 'heroes' | 'settings' | 'stats';
+export type Screen = 'title' | 'setup' | 'heroes' | 'game' | 'settings' | 'stats';
+export type Speed = 'normal' | 'fast' | 'cinematic';
 export type GameMode = 'classic' | 'quick' | 'chaos' | 'demo';
 export type PlayStyle = 'vsComputer' | 'passAndPlay' | 'hotseat';
 export type ThemeId = 'obsidian' | 'jade' | 'frost' | 'neon';
@@ -14,6 +17,7 @@ export interface RuleSet {
   killScenes: KillSceneMode;
   trapTiles: boolean;
   hitstop: boolean;
+  rerolls: boolean; // each player gets a few "Fate" rerolls per match
 }
 
 export interface MatchConfig {
@@ -39,6 +43,7 @@ export interface Settings {
   muted: boolean;
   quality: Quality;
   cameraShake: number;
+  speed: Speed;
 }
 
 export interface GameState {
@@ -49,4 +54,5 @@ export interface GameState {
   players: PlayerSlot[];
   activeSlot: number;
   settings: Settings;
+  match: MatchState | null;
 }

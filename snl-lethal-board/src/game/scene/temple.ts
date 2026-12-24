@@ -8,6 +8,16 @@ import { makeNumberAtlas, makeRuneStrip, type PbrMaps } from './textures';
 
 export const TILE_TOP = 0.16;
 
+/** The arch a climber follows; the ladder rails are built on the same curve. */
+export function ladderCurve({ from, to }: Jump, layout: BoardLayout) {
+  const a = tilePosition(from, layout), b = tilePosition(to, layout);
+  const start = new THREE.Vector3(a.x, TILE_TOP + 0.05, a.z);
+  const end = new THREE.Vector3(b.x, TILE_TOP + 0.05, b.z);
+  const mid = start.clone().lerp(end, 0.5);
+  mid.y += 0.5 + start.distanceTo(end) * 0.12;
+  return new THREE.QuadraticBezierCurve3(start, mid, end);
+}
+
 export function beveledBox(w: number, h: number, d: number, bevel: number) {
   const r = Math.min(w, d) * 0.08;
   const x = w / 2 - bevel, z = d / 2 - bevel;
@@ -110,13 +120,9 @@ export function buildTemple(layout: BoardLayout, theme: ThemeDef, stone: PbrMaps
   add(numbers, 0, TILE_TOP);
 
   // Ladders: bronze rails on an arch with carved stone treads.
-  const ladder = ({ from, to }: Jump) => {
-    const a = tilePosition(from, layout), b = tilePosition(to, layout);
-    const start = new THREE.Vector3(a.x, TILE_TOP + 0.05, a.z);
-    const end = new THREE.Vector3(b.x, TILE_TOP + 0.05, b.z);
-    const mid = start.clone().lerp(end, 0.5);
-    mid.y += 0.5 + start.distanceTo(end) * 0.12;
-    const spine = new THREE.QuadraticBezierCurve3(start, mid, end);
+  const ladder = (jump: Jump) => {
+    const spine = ladderCurve(jump, layout);
+    const { v0: start, v1: mid, v2: end } = spine;
     const side = end.clone().sub(start).setY(0).normalize().cross(new THREE.Vector3(0, 1, 0)).multiplyScalar(0.22);
     for (const s of [1, -1]) {
       const offset = side.clone().multiplyScalar(s);

@@ -1,7 +1,7 @@
 /** Owns the camera: per-screen framing, portrait/landscape composition, touch orbit and shake. */
 import * as THREE from 'three';
 
-export type View = 'title' | 'setup' | 'heroes';
+export type View = 'title' | 'setup' | 'heroes' | 'game';
 
 interface Framing {
   target: THREE.Vector3;
@@ -15,11 +15,17 @@ interface Framing {
 
 export const PEDESTAL = new THREE.Vector3(0, 1.2, 12);
 
-function framing(view: View, aspect: number): Framing {
+function framing(view: View, aspect: number, height: number): Framing {
   const portrait = aspect < 0.95;
   const board = new THREE.Vector3(0, 0, 0);
   const fit = Math.max(1, (portrait ? 0.98 : 1.35) / aspect);
   switch (view) {
+    case 'game': {
+      // Fit the ten-tile width on phones; leave room for the HUD top and bottom.
+      const radius = portrait ? 16 / aspect : Math.max(height < 520 ? 23 : 19.5, 21 / aspect);
+      return { target: new THREE.Vector3(0, 0, portrait ? 0.3 : 0.5), radius, elevation: portrait ? 1.12 : 0.92, azimuth: 0, spin: 0,
+        offX: 0, offY: portrait ? 0.03 : 0.01 };
+    }
     case 'title':
       return { target: board, radius: 19 * fit, elevation: portrait ? 0.62 : 0.5, azimuth: 0.35, spin: 0.055,
         offX: portrait ? 0 : 0.17, offY: portrait ? 0.07 : 0 };
@@ -43,6 +49,9 @@ export class CameraDirector {
   private lastTap = 0;
   private abort = new AbortController();
   shakeScale = 0.7;
+  /** Something to track during a move, and how tightly (0 = ignore, 1 = centre on it). */
+  focus: THREE.Vector3 | null = null;
+  focusStrength = 0.3;
 
   constructor(readonly camera: THREE.PerspectiveCamera, element: HTMLElement) {
     const signal = this.abort.signal;
@@ -83,6 +92,7 @@ export class CameraDirector {
   setView(view: View) {
     if (view === this.view) return;
     this.view = view;
+    this.focus = null;
     this.reset();
   }
 
@@ -94,10 +104,14 @@ export class CameraDirector {
 
   update(dt: number, width: number, height: number, instant = false) {
     this.time += dt;
-    const goal = framing(this.view, width / height);
+    const goal = framing(this.view, width / height, height);
+    if (this.view === 'game' && this.focus) {
+      goal.target.lerp(this.focus, this.focusStrength);
+      goal.radius *= 1 - this.focusStrength * 0.45;
+    }
     const k = instant ? 1 : 1 - Math.exp(-dt * 2.8);
     const c = this.cur;
-    const wantedAz = goal.azimuth + this.user.azimuth + this.time * goal.spin;
+    const wantedAz = goal.azimuth + this.user.azimuth + (goal.spin ? this.time * goal.spin : 0);
     // Take the short way round when leaving the orbiting title view.
     const delta = Math.atan2(Math.sin(wantedAz - c.azimuth), Math.cos(wantedAz - c.azimuth));
     c.azimuth += delta * k;

@@ -11,7 +11,28 @@ Needs Node 20.19+ or 22.12+.
 
 Open the printed address. To test on a phone, use the "Network" address on the same Wi-Fi.
 
-## Phase 1 (this drop)
+## Test
+
+    npm test
+
+Runs 1,000+ simulated matches, the bot reroll check and 600 dice throws.
+
+## Phase 2 (this drop)
+
+- Playable board: turns, snakes, ladders, traps, knockbacks, exact-finish bounce
+- Rigid-body die that lands on the value the seeded rules rolled
+- Gameplay HUD, pass-and-play handoff, pause, kill feed, speed control
+- AI opponents that decide when to spend a reroll
+
+### Rules as built
+
+- Start beside the board. Overshooting the last tile bounces you back.
+- A 6 gives another turn (three in a row at most).
+- Knockback: landing on a rival throws them back 12 tiles (6 on the 50-tile board).
+- Traps: spikes push you back 4; a snare costs your next turn.
+- Fate rerolls: 3 per player per match, one per turn. Switch off under Rules.
+
+## Phase 1
 
 - Title, Mode & Arena setup, Champion selection, basic Settings and Stats screens
 - Live 3D temple, snakes, ladders, braziers, embers and a rotating hero pedestal
@@ -19,7 +40,7 @@ Open the printed address. To test on a phone, use the "Network" address on the s
 - Serializable store (`src/state/gameStore.ts`) driven by plain-object actions
 - Sound engine with synthesized effects and optional file overrides
 
-Next: Phase 2 (dice, turns, HUD), Phase 3 (kill scenes and finishers), Phase 4 (victory, history, `ASSETS_GUIDE.md`).
+Next: Phase 3 (kill scenes and finishers), Phase 4 (victory, history, `ASSETS_GUIDE.md`).
 
 ## Layout
 

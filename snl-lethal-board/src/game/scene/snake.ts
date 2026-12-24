@@ -156,6 +156,13 @@ export class Serpent {
     this.group.add(this.head);
   }
 
+  /** A point on the living spine: u = 0 at the head, 1 at the tail. */
+  sample(u: number, out: THREE.Vector3) {
+    const f = THREE.MathUtils.clamp(u, 0, 1) * SEG;
+    const i = Math.min(SEG - 1, Math.floor(f));
+    return out.lerpVectors(this.spine[i], this.spine[i + 1], f - i);
+  }
+
   setColors(color: number, eye: number) {
     this.group.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;

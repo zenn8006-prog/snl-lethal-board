@@ -1,3 +1,3 @@
 Optional .wav or .mp3 overrides go here. The file name must match a sound id:
   ui_hover ui_click ui_back ui_confirm select_ignis select_glacia select_volt select_umbra
-  dice_clatter anticipation impact aftermath ascend victory
+  dice_clatter dice_hit step trap anticipation impact aftermath ascend victory

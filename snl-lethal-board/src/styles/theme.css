@@ -92,3 +92,19 @@ input[type='range'] { accent-color: var(--accent); width: 100%; height: 28px; cu
   .sheet .forge { min-height: 2.25rem; padding-block: 0.25rem; }
   .sheet .hero-card { aspect-ratio: auto; height: 4.25rem; }
 }
+
+/* Gameplay HUD */
+.hud-strip { position: absolute; top: max(0.5rem, env(safe-area-inset-top)); left: 0; right: 0; display: grid; justify-content: center; gap: 0.35rem; padding-inline: 0.4rem; margin: 0; list-style: none; }
+.hud-feed { position: absolute; top: 5.25rem; right: 0.5rem; display: flex; flex-direction: column; align-items: flex-end; gap: 0.25rem; margin: 0; padding: 0; list-style: none; max-width: min(22rem, 90vw); }
+.feed-entry { background: rgba(10, 9, 14, 0.82); border-right: 3px solid; border-radius: 6px; padding: 0.25rem 0.6rem; font: 700 0.8rem var(--font-ui); letter-spacing: 0.04em; animation: feed 7s forwards; }
+@keyframes feed { 0% { opacity: 0; transform: translateX(40px); } 5%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+.hud-bottom { position: absolute; bottom: max(0.75rem, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: min(22rem, calc(100vw - 1.5rem)); display: flex; flex-direction: column; align-items: center; gap: 0.4rem; }
+.hud-icons { position: absolute; right: 0.75rem; bottom: max(0.75rem, env(safe-area-inset-bottom)); display: flex; gap: 0.4rem; }
+@media (max-width: 760px) { .hud-icons { bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 6.75rem); } }
+@media (max-height: 500px) {
+  .hud-bottom { width: min(18rem, 46vw); gap: 0.2rem; bottom: 0.35rem; }
+  .hud-bottom .forge { min-height: 2.75rem !important; padding-block: 0.25rem; }
+  .hud-strip .glass { padding: 0.2rem 0.4rem; }
+  .hud-feed { top: 4rem; max-width: 14rem; }
+  .hud-icons { bottom: 0.35rem; right: 0.35rem; }
+}
