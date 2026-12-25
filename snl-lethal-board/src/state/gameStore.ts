@@ -6,10 +6,11 @@ import { useSyncExternalStore } from 'react';
 import { HERO_ORDER } from '../game/core/heroes';
 import { THEMES } from '../game/core/themes';
 import { detectQuality } from '../game/core/quality';
-import { applyMove, createMatch, type MatchMove } from '../game/core/match';
+import { applyMove, createMatch, type MatchMove, type MatchState } from '../game/core/match';
 import type {
   GameState, HeroId, MatchConfig, Personality, PlayerSlot, RuleSet, Screen, Settings, SlotId,
 } from '../game/core/types';
+import { HISTORY_LIMIT, badgesFrom, recordOf, sanitizeBadges, sanitizeHistory } from './history';
 
 export type Action =
   | { type: 'navigate'; screen: Screen }
@@ -21,7 +22,8 @@ export type Action =
   | { type: 'settings'; patch: Partial<Settings> }
   | { type: 'startMatch' }
   | { type: 'quitMatch' }
-  | { type: 'move'; move: MatchMove };
+  | { type: 'move'; move: MatchMove; at?: number } // `at` dates a finished match in the history
+  | { type: 'clearHistory' };
 
 const SLOT_IDS: SlotId[] = ['P1', 'P2', 'P3', 'P4'];
 const BOT_DEFAULTS: Personality[] = ['aggressor', 'tactical', 'nightmare', 'aggressor'];
@@ -87,17 +89,39 @@ export function reduce(state: GameState, action: Action): GameState {
       // Advancing the seed makes a rematch play out differently while staying reproducible.
       const seed = (Math.imul(state.seed, 48271) + 1) >>> 0;
       const id = (state.match?.id ?? 0) + 1;
-      return { ...state, seed, screen: 'game', match: createMatch(id, seed, mode, rules, state.players) };
+      return { ...state, seed, screen: 'game', freshBadges: [], match: createMatch(id, seed, mode, rules, state.players) };
     }
     case 'quitMatch':
       // The finished match stays so its id keeps counting up; leaving the screen clears the stage.
       return { ...state, screen: 'title', activeSlot: 0 };
     case 'move': {
       if (!state.match) return state;
-      const match = applyMove(state.match, action.move);
-      return match === state.match ? state : { ...state, match };
+      const before = state.match;
+      const match = applyMove(before, action.move);
+      if (match === before) return state;
+      return action.move === 'moveDone' ? settleTurn({ ...state, match }, before, action.at ?? 0) : { ...state, match };
+    }
+    case 'clearHistory':
+      return { ...state, history: [], badges: {}, freshBadges: [] };
+  }
+}
+
+/** After a move lands: award badges and, if it won the match, file it and show the podium. */
+function settleTurn(state: GameState, before: MatchState, at: number): GameState {
+  const match = state.match!;
+  let { badges, freshBadges, history, screen } = state;
+  for (const id of badgesFrom(before, match)) {
+    if (!badges[id]) freshBadges = [...freshBadges, id];
+    badges = { ...badges, [id]: (badges[id] ?? 0) + 1 };
+  }
+  if (match.phase === 'over') {
+    screen = 'victory';
+    // Watch/Demo matches are not the player's own, so they stay out of the history.
+    if (match.mode !== 'demo') {
+      history = [recordOf(match, state.config.playStyle, state.config.theme, at), ...history].slice(0, HISTORY_LIMIT);
     }
   }
+  return { ...state, badges, freshBadges, history, screen };
 }
 
 const STORAGE_KEY = 'snl-lethal-board/v1';
@@ -115,6 +139,9 @@ function defaults(): GameState {
     players: buildRoster(config, []),
     activeSlot: 0,
     match: null,
+    history: [],
+    badges: {},
+    freshBadges: [],
     settings: {
       master: 0.8, sfx: 0.9, ambient: 0.55, muted: false, quality: detectQuality(), cameraShake: 0.7, speed: 'normal',
     },
@@ -126,14 +153,17 @@ function load(): GameState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return base;
-    const saved = JSON.parse(raw) as Partial<Pick<GameState, 'config' | 'settings' | 'players'>>;
+    const saved = JSON.parse(raw) as Partial<Pick<GameState, 'config' | 'settings' | 'players' | 'history' | 'badges'>>;
     const config: MatchConfig = {
       ...base.config, ...saved.config,
       rules: { ...base.config.rules, ...saved.config?.rules },
     };
     if (!THEMES[config.theme]) config.theme = base.config.theme;
     const players = (saved.players ?? []).filter((p) => HERO_ORDER.includes(p.heroId));
-    return { ...base, config, players: buildRoster(config, players), settings: { ...base.settings, ...saved.settings } };
+    return {
+      ...base, config, players: buildRoster(config, players), settings: { ...base.settings, ...saved.settings },
+      history: sanitizeHistory(saved.history), badges: sanitizeBadges(saved.badges),
+    };
   } catch {
     return base; // corrupt or blocked storage must never stop the game
   }
@@ -153,8 +183,8 @@ export const gameStore = {
     if (next === state) return;
     state = next;
     try {
-      const { config, settings, players } = state;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ config, settings, players }));
+      const { config, settings, players, history, badges } = state;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ config, settings, players, history, badges }));
     } catch { /* private mode: keep playing without persistence */ }
     listeners.forEach((l) => l());
   },

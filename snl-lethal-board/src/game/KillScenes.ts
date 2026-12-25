@@ -92,6 +92,7 @@ export async function venomStrike(s: Stagehand, { victim, serpent, landing }: Sn
   curtainUp(s, 0.5);
   shot(s, base.clone().addScaledVector(d, -1.9).addScaledVector(side, 0.45).add(v(0, 0.35, 0)), base.clone().addScaledVector(d, 0.4).add(v(0, 1.05, 0)), 5);
   play('anticipation', base);
+  serpent.play('Hiss_Alert');
   await run(s, 1.1, (u) => {
     serpent.pose.target.copy(rear);
     serpent.pose.lunge = ease(u);
@@ -100,6 +101,7 @@ export async function venomStrike(s: Stagehand, { victim, serpent, landing }: Sn
     victim.holder.position.x = base.x + Math.sin(u * 70) * 0.025 * u;
   });
   shot(s, base.clone().addScaledVector(side, 1.9).addScaledVector(d, -0.4).add(v(0, 0.9, 0)), chest(victim), 14);
+  serpent.play('Strike_Bite');
   await run(s, 0.16, (u) => serpent.pose.target.lerpVectors(rear, bite, u * u));
   play('impact', base);
   play('venom', base);
@@ -133,6 +135,7 @@ export async function coilCrush(s: Stagehand, { victim, serpent, landing }: Snak
   curtainUp(s, 0.5);
   serpent.pose.coilCenter.copy(base);
   play('anticipation', base);
+  serpent.play('Coil_Crush');
   const orbit = (angle: number, radius: number, height: number, speed: number) =>
     shot(s, base.clone().add(v(Math.cos(angle) * radius, height, Math.sin(angle) * radius)), base.clone().add(v(0, 0.55, 0)), speed);
   await run(s, 1.5, (u) => {
@@ -193,6 +196,7 @@ export async function shadowDevour(s: Stagehand, { victim, serpent, landing }: S
   play('anticipation', base);
   play('vortex', base);
   s.vfx.vortex(maw, 0xb45cff, s.full ? 1.9 : 1.1);
+  serpent.play('Hiss_Alert');
   let pulses = 0;
   await run(s, 1.25, (u) => {
     serpent.pose.target.copy(maw);
@@ -203,6 +207,7 @@ export async function shadowDevour(s: Stagehand, { victim, serpent, landing }: S
     if (u >= pulses) { s.vfx.shockwave(base.clone().add(v(0, 0.05, 0)), 0xb45cff, 1.5, 0.5, 0.08); pulses += 0.34; }
   });
   const from = victim.holder.position.clone(), mouth = v();
+  serpent.play('Strike_Bite');
   await run(s, 0.55, (u) => {
     victim.holder.position.lerpVectors(from, serpent.mouth(mouth), u * u);
     victim.holder.rotation.y += 0.25;

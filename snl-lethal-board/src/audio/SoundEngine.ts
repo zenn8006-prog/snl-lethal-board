@@ -107,20 +107,34 @@ class SoundEngine {
     this.synth(id, { out: level, t: ctx.currentTime });
   }
 
+  /** Loads recorded versions ahead of time. Does nothing until audio is unlocked. */
+  preload(ids: SfxId[]) {
+    ids.forEach((id) => { if (!this.samples.has(id)) void this.load(id); });
+  }
+
   private async load(id: SfxId) {
     if (this.loading.has(id) || !this.ctx) return;
     this.loading.add(id);
-    let found: AudioBuffer | null = null;
+    this.samples.set(id, await this.fetchSample(id));
+  }
+
+  /** /public/sfx/<name>.wav or .mp3, or null when neither exists. */
+  private async fetchSample(name: string): Promise<AudioBuffer | null> {
     for (const ext of ['wav', 'mp3']) {
       try {
-        const res = await fetch(`${import.meta.env.BASE_URL}sfx/${id}.${ext}`);
+        const res = await fetch(`${import.meta.env.BASE_URL}sfx/${name}.${ext}`);
         // Dev servers answer unknown paths with index.html, so check the type too.
         if (!res.ok || res.headers.get('content-type')?.includes('text/html')) continue;
-        found = await this.ctx.decodeAudioData(await res.arrayBuffer());
-        break;
-      } catch { /* fall back to the synth */ }
+        return await this.ctx!.decodeAudioData(await res.arrayBuffer());
+      } catch { /* missing or unreadable: fall back to the synth */ }
     }
-    this.samples.set(id, found);
+    return null;
+  }
+
+  /** Silences everything while the tab or app is in the background. */
+  suspend(on: boolean) {
+    if (!this.ctx) return;
+    void (on ? this.ctx.suspend() : this.ctx.resume());
   }
 
   // ---------- synthesis primitives ----------
@@ -309,6 +323,18 @@ class SoundEngine {
     }, 110);
 
     this.ambientStops = [() => window.clearInterval(crackle), () => wind.stop(), () => lfo.stop(), () => drone.stop()];
+
+    // A recorded loop, if supplied, replaces the synthesized wind, drone and crackle.
+    void this.fetchSample('ambient_loop').then((buffer) => {
+      if (!buffer || this.ctx !== ctx) return;
+      this.ambientStops.forEach((stop) => stop());
+      const loop = ctx.createBufferSource();
+      loop.buffer = buffer;
+      loop.loop = true;
+      loop.connect(this.ambientBus);
+      loop.start();
+      this.ambientStops = [() => loop.stop()];
+    });
   }
 
   dispose() {

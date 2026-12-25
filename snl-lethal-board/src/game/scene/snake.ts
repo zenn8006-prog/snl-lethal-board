@@ -1,5 +1,6 @@
 /** Procedural articulated serpent: tapered scaled body, hood, sculpted head, fangs, forked tongue. */
 import * as THREE from 'three';
+import type { ModelInstance, SnakeClip } from '../AssetManager';
 import { disposeTree } from './dispose';
 import type { PbrMaps } from './textures';
 
@@ -45,6 +46,8 @@ export class Serpent {
   private bodyMat: THREE.MeshStandardMaterial;
   private skin!: THREE.MeshStandardMaterial;
   pose = restingPose();
+  private external: ModelInstance | null = null;
+  private drips: THREE.Mesh[] = [];
   private eyeMat: THREE.MeshStandardMaterial;
   private geometry = new THREE.BufferGeometry();
   private base: THREE.Vector3[];
@@ -119,6 +122,8 @@ export class Serpent {
     const ivory = new THREE.MeshStandardMaterial({ color: 0xf2e6c8, roughness: 0.25, metalness: 0.1 });
     const mouth = new THREE.MeshStandardMaterial({ color: 0x5a0d14, roughness: 0.45, emissive: 0x220004 });
     const black = new THREE.MeshBasicMaterial({ color: 0x000000 });
+    const venom = new THREE.MeshStandardMaterial({ color: 0x0c2a12, emissive: 0x35ff7a, emissiveIntensity: 1.8, roughness: 0.15 });
+    const bead = new THREE.SphereGeometry(r * 0.09, 8, 8);
 
     /** A sphere pulled into a wedge: wide at the jaw hinge, narrow at the snout. */
     const wedge = (lift: number, depth: number) => {
@@ -165,7 +170,10 @@ export class Serpent {
       const prong = new THREE.Mesh(new THREE.ConeGeometry(r * 0.05, r * 0.7, 6), mouth);
       prong.rotation.set(Math.PI / 2, 0, -s * 0.35);
       prong.position.set(s * r * 0.12, 0, r * 1.05);
-      this.head.add(eye, slit, brow, tooth);
+      const drip = new THREE.Mesh(bead, venom);
+      drip.position.set(s * r * 0.42, -r * 1.12, r * 2.3);
+      this.drips.push(drip);
+      this.head.add(eye, slit, brow, tooth, drip);
       this.tongue.add(prong);
     }
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.06, r * 0.07, r * 1.0, 6), mouth);
@@ -184,18 +192,57 @@ export class Serpent {
     return out.lerpVectors(this.spine[i], this.spine[i + 1], f - i);
   }
 
-  resetPose() { this.pose = restingPose(); }
+  resetPose() {
+    this.pose = restingPose();
+    this.play('Idle_Coil');
+  }
+
+  /**
+   * Swaps the procedural head and neck for an external animated model. The body stays, because
+   * its path is what shows which tile the snake leads to.
+   */
+  useModel(model: ModelInstance) {
+    this.external = model;
+    this.head.visible = false;
+    this.geometry.setDrawRange(Math.round(SEG * 0.17) * RAD * 6, Infinity);
+    this.group.add(model.scene);
+    model.animator.play('Idle_Coil');
+  }
+
+  play(clip: SnakeClip) { this.external?.animator.play(clip); }
+
+  animate(dt: number) { this.external?.animator.update(dt); }
+
+  /** The model sits just behind the head tile and follows scripted lunges and coils. */
+  private placeModel() {
+    const { scene } = this.external!;
+    const p = this.pose, head = this.base[0], neck = this.base[Math.round(SEG * 0.08)];
+    scene.position.set(neck.x, 0.16, neck.z);
+    const victim = this.tmp.look.set(head.x, 0.16, head.z);
+    if (p.lunge > 0) scene.position.lerp(this.tmp.up.set(p.target.x, scene.position.y, p.target.z), p.lunge * 0.55);
+    if (p.coil > 0) {
+      scene.position.lerp(p.coilCenter, p.coil);
+      victim.copy(p.coilCenter);
+    }
+    const dx = victim.x - scene.position.x, dz = victim.z - scene.position.z;
+    if (dx * dx + dz * dz > 0.01) scene.rotation.y = Math.atan2(dx, dz); // models face +Z
+    scene.scale.setScalar(p.headScale);
+  }
 
   /** Where the mouth currently is, in world space. */
   mouth(out: THREE.Vector3) {
+    if (this.external) {
+      out.copy(this.external.scene.position);
+      out.y += this.external.height * 0.7 * this.pose.headScale;
+      return out;
+    }
     return this.head.localToWorld(out.set(0, 0, this.opts.radius * 1.8));
   }
 
   setColors(color: number, eye: number) {
-    this.group.traverse((o) => {
-      const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-      if (m?.map) m.color.setHex(color);
-    });
+    // Only our own materials: an external model keeps the colours it was authored with.
+    this.bodyMat.color.setHex(color);
+    this.skin.color.setHex(color);
     this.eyeMat.emissive.setHex(eye);
     this.bodyMat.emissive.setHex(eye);
     this.skin.emissive.setHex(eye);
@@ -269,6 +316,14 @@ export class Serpent {
     // Blink by dimming the glow briefly.
     this.eyeMat.emissiveIntensity = Math.sin(t * 0.9 + phase * 3) > 0.992 && !p.glow ? 0.1 : 3 + p.glow * 4;
     this.bodyMat.emissiveIntensity = this.skin.emissiveIntensity = p.glow * 0.9;
+    // Venom beads at each fang tip, swells, then drops.
+    this.drips.forEach((drip, i) => {
+      const u = (t * 0.55 + phase + i * 0.43) % 1;
+      const r = this.opts.radius;
+      drip.position.y = -r * (1.12 + Math.max(0, u - 0.6) ** 2 * 14);
+      drip.scale.setScalar(u < 0.6 ? 0.25 + u * 1.25 : 1 - (u - 0.6) * 1.2);
+    });
+    if (this.external) this.placeModel();
   }
 
   /** Bends the idle spine toward the scripted coil and lunge. */
@@ -294,6 +349,10 @@ export class Serpent {
   }
 
   dispose() {
+    // The external model shares GPU data with the AssetManager cache, so detach it first.
+    this.external?.animator.dispose();
+    this.external?.scene.removeFromParent();
+    this.external = null;
     disposeTree(this.group);
     this.bodyMat.dispose();
     this.eyeMat.dispose();

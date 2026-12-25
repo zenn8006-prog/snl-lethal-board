@@ -2,11 +2,16 @@
  * Client-side director: watches the match phase, plays the matching animation, then sends the
  * next move. Rules stay in the store; this only decides *when* the next move is sent.
  */
-import { sound } from '../audio/SoundEngine';
+import { sound, type SfxId } from '../audio/SoundEngine';
 import { gameStore } from '../state/gameStore';
 import type { SceneManager } from './SceneManager';
 import { shouldReroll } from './core/ai';
 import type { MatchMove, MatchState } from './core/match';
+
+const COMBAT_SOUNDS: SfxId[] = [
+  'dice_clatter', 'dice_hit', 'step', 'trap', 'anticipation', 'impact', 'aftermath', 'ascend', 'victory',
+  'venom', 'crush', 'heartbeat', 'vortex', 'spit', 'firestorm', 'shatter', 'thunder', 'slash',
+];
 
 export class MatchRunner {
   private key = '';
@@ -16,6 +21,8 @@ export class MatchRunner {
   private timers = new Set<number>();
 
   constructor(private scene: () => SceneManager | null) {
+    // Fetch any recorded combat sounds now, so the first kill already uses them.
+    sound.preload(COMBAT_SOUNDS);
     this.unsubscribe = gameStore.subscribe(() => this.react());
     this.react();
   }
@@ -52,7 +59,7 @@ export class MatchRunner {
 
   private send(key: string, move: MatchMove) {
     // The world may have changed while we animated (quit, rematch, unmount).
-    if (!this.disposed && key === this.key && gameStore.getState().screen === 'game') gameStore.dispatch({ type: 'move', move });
+    if (!this.disposed && key === this.key && gameStore.getState().screen === 'game') gameStore.dispatch({ type: 'move', move, at: Date.now() });
   }
 
   private async step(m: MatchState, key: string) {

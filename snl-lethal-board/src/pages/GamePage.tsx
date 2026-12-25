@@ -30,6 +30,12 @@ export function GamePage({ scene }: { scene: RefObject<SceneManager | null> }) {
     return () => r.dispose();
   }, [scene]);
   useEffect(() => { runner.current?.setPaused(paused); }, [paused]);
+  // Switching apps or tabs pauses the match, so nothing happens while nobody is looking.
+  useEffect(() => {
+    const on = () => { if (document.hidden) setPaused(true); };
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
 
   const player = match?.players[match.turn];
   const human = player?.kind === 'human';
@@ -48,14 +54,15 @@ export function GamePage({ scene }: { scene: RefObject<SceneManager | null> }) {
   // The listener is attached once; the ref always holds the latest closure.
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
-    if (e.code === 'Space') {
+    // While paused, Space belongs to whichever menu button has focus.
+    if (e.code === 'Space' && !paused) {
       e.preventDefault(); // stops a focused button from also firing
       if (e.type !== 'keydown' || e.repeat) return;
-      if (cine.playing && !paused) skip();
+      if (cine.playing) skip();
       else if (canRoll) roll();
       else if (deciding) gameStore.dispatch({ type: 'move', move: 'keep' });
     }
-    if (e.code === 'Escape' && e.type === 'keydown' && match?.phase !== 'over') setPaused((p) => !p);
+    if (e.code === 'Escape' && e.type === 'keydown') setPaused((p) => !p);
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => keys.current(e);
@@ -155,25 +162,10 @@ export function GamePage({ scene }: { scene: RefObject<SceneManager | null> }) {
           </Overlay>
         )}
 
-        {match.winner !== null && (
-          <Overlay key="winner" title="Victory">
-            <p className="font-display text-2xl font-black" style={{ color: HEROES[match.players[match.winner].heroId].accent }}>
-              {match.players[match.winner].id} — {HEROES[match.players[match.winner].heroId].name}
-            </p>
-            <p className="mb-3 font-ui font-semibold tracking-wider text-white/70 uppercase">
-              {match.turnCount} turns · Snake kills {sum(match.stats.snakeHits)} · Knockbacks {sum(match.stats.knockbacks)}
-            </p>
-            <ForgeButton primary onClick={() => gameStore.dispatch({ type: 'startMatch' })}>Rematch</ForgeButton>
-            <ForgeButton onClick={() => gameStore.dispatch({ type: 'navigate', screen: 'setup' })}>Change arena</ForgeButton>
-            <ForgeButton quiet onClick={() => gameStore.dispatch({ type: 'quitMatch' })}>Main menu</ForgeButton>
-          </Overlay>
-        )}
       </AnimatePresence>
     </Page>
   );
 }
-
-const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
 
 function PlayerStrip({ match }: { match: MatchState }) {
   const size = layoutFor(match.mode).size;

@@ -8,7 +8,7 @@ import type { PbrMaps } from './textures';
 
 export interface HeroRig {
   group: THREE.Group;
-  update(t: number, lookAt: THREE.Vector3): void;
+  update(t: number, lookAt: THREE.Vector3, cheer?: boolean): void;
   dispose(): void;
 }
 
@@ -168,12 +168,14 @@ export function buildHero(id: HeroId, wear: PbrMaps): HeroRig {
   const look = new THREE.Vector3();
   return {
     group: root,
-    update(t, lookAt) {
+    update(t, lookAt, cheer = false) {
       const breath = Math.sin(t * 1.8);
       torso.scale.set(1 + breath * 0.008, 1 + breath * 0.012, 1 + breath * 0.02);
       torso.position.y = 1.1 + breath * 0.006;
       arms[0].rotation.x = Math.sin(t * 1.8 - 0.6) * 0.035;
-      arms[1].rotation.x = Math.sin(t * 1.8 - 1.1) * 0.035;
+      // Victorious champions raise their weapon arm.
+      const raised = cheer ? -2.5 + Math.sin(t * 6) * 0.12 : Math.sin(t * 1.8 - 1.1) * 0.035;
+      arms[1].rotation.x += (raised - arms[1].rotation.x) * (cheer ? 0.08 : 1);
       head.getWorldPosition(look);
       look.sub(lookAt).negate();
       const yaw = Math.atan2(look.x, look.z) - root.parent!.rotation.y - (root.parent!.parent?.rotation.y ?? 0);

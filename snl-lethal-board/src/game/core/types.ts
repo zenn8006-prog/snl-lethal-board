@@ -1,7 +1,8 @@
+import type { BadgeId, Badges, MatchRecord } from '../../state/history';
 import type { MatchState } from './match';
 
 /** Every type here is plain JSON so match state can be sent over a socket unchanged. */
-export type Screen = 'title' | 'setup' | 'heroes' | 'game' | 'settings' | 'stats';
+export type Screen = 'title' | 'setup' | 'heroes' | 'game' | 'victory' | 'settings' | 'stats';
 export type Speed = 'normal' | 'fast' | 'cinematic';
 export type GameMode = 'classic' | 'quick' | 'chaos' | 'demo';
 export type PlayStyle = 'vsComputer' | 'passAndPlay' | 'hotseat';
@@ -55,4 +56,7 @@ export interface GameState {
   activeSlot: number;
   settings: Settings;
   match: MatchState | null;
+  history: MatchRecord[]; // newest first
+  badges: Badges;
+  freshBadges: BadgeId[]; // unlocked for the first time during the current match
 }

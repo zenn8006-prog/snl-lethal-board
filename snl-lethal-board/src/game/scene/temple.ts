@@ -56,10 +56,10 @@ export function buildTemple(layout: BoardLayout, theme: ThemeDef, stone: PbrMaps
 
   const stoneMat = new THREE.MeshStandardMaterial({
     map: stone.map, normalMap: stone.normalMap, roughnessMap: stone.roughnessMap,
-    emissiveMap: stone.emissiveMap, emissiveIntensity: 3, metalness: 0.15,
+    emissiveMap: stone.emissiveMap, emissiveIntensity: 3, metalnessMap: stone.metalnessMap, metalness: 1,
   });
   const tileMat = new THREE.MeshStandardMaterial({
-    map: stone.map, normalMap: stone.normalMap, roughnessMap: stone.roughnessMap, metalness: 0.2,
+    map: stone.map, normalMap: stone.normalMap, roughnessMap: stone.roughnessMap, metalnessMap: stone.metalnessMap, metalness: 1,
   });
   const bronze = new THREE.MeshStandardMaterial({ color: 0x9a6a35, metalness: 0.95, roughness: 0.38, normalMap: stone.normalMap });
   const runeMat = new THREE.MeshBasicMaterial({

@@ -1,7 +1,7 @@
 /** Owns the camera: per-screen framing, portrait/landscape composition, touch orbit and shake. */
 import * as THREE from 'three';
 
-export type View = 'title' | 'setup' | 'heroes' | 'game';
+export type View = 'title' | 'setup' | 'heroes' | 'game' | 'victory';
 
 interface Framing {
   target: THREE.Vector3;
@@ -35,6 +35,9 @@ function framing(view: View, aspect: number, height: number): Framing {
     case 'heroes':
       return { target: PEDESTAL.clone(), radius: portrait ? Math.max(6.4, 3.3 / aspect) : 5.8, elevation: 0.16, azimuth: 0, spin: 0,
         offX: portrait ? 0 : -0.18, offY: portrait ? 0.23 : 0.02 };
+    case 'victory': // a little further back than the hero view, to take in the sky beam
+      return { target: PEDESTAL.clone().add(new THREE.Vector3(0, 0.35, 0)), radius: portrait ? Math.max(8, 4 / aspect) : 7.4,
+        elevation: 0.12, azimuth: 0, spin: 0, offX: portrait ? 0 : -0.18, offY: portrait ? 0.23 : -0.02 };
   }
 }
 
@@ -47,6 +50,7 @@ export class CameraDirector {
   private pointers = new Map<number, { x: number; y: number }>();
   private pinch = 0;
   private lastTap = 0;
+  private press = { x: 0, y: 0, time: 0 };
   private abort = new AbortController();
   private cineShot: { eye: THREE.Vector3; look: THREE.Vector3; speed: number } | null = null;
   private eye = new THREE.Vector3();
@@ -65,9 +69,8 @@ export class CameraDirector {
       element.setPointerCapture(e.pointerId);
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.pinch = 0;
-      const now = performance.now();
-      if (this.pointers.size === 1 && now - this.lastTap < 300) this.reset();
-      this.lastTap = now;
+      if (this.pointers.size === 1) this.press = { x: e.clientX, y: e.clientY, time: performance.now() };
+      else this.lastTap = 0; // a second finger means a pinch, not a tap
     }, { signal });
     element.addEventListener('pointermove', (e) => {
       const prev = this.pointers.get(e.pointerId);
@@ -85,7 +88,14 @@ export class CameraDirector {
       }
     }, { signal });
     const up = (e: PointerEvent) => { this.pointers.delete(e.pointerId); this.pinch = 0; };
-    element.addEventListener('pointerup', up, { signal });
+    element.addEventListener('pointerup', (e) => {
+      const now = performance.now();
+      const tap = this.pointers.size === 1 && now - this.press.time < 250
+        && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) < 12;
+      if (tap && now - this.lastTap < 350) this.reset();
+      this.lastTap = tap ? now : 0;
+      up(e);
+    }, { signal });
     element.addEventListener('pointercancel', up, { signal });
     element.addEventListener('wheel', (e) => this.zoom(1 + e.deltaY * 0.001), { signal, passive: true });
   }

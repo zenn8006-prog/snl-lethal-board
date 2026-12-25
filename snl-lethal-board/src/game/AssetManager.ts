@@ -22,7 +22,7 @@ export class Animator {
 
   constructor(private root: THREE.Object3D, clips: THREE.AnimationClip[]) {
     this.mixer = new THREE.AnimationMixer(root);
-    clips.forEach((c) => this.actions.set(c.name.toLowerCase(), this.mixer.clipAction(c)));
+    clips.forEach((c) => this.actions.set(c.name.split('|').pop()!.trim().toLowerCase(), this.mixer.clipAction(c)));
   }
 
   play(name: HeroClip | SnakeClip): boolean {
@@ -46,7 +46,7 @@ export class Animator {
   }
 }
 
-export interface ModelInstance { scene: THREE.Object3D; animator: Animator }
+export interface ModelInstance { scene: THREE.Object3D; animator: Animator; height: number }
 
 export class AssetManager {
   private loader = new GLTFLoader();
@@ -76,8 +76,11 @@ export class AssetManager {
     }
   }
 
-  /** A fresh, animatable copy scaled to `height` world units with its feet at y = 0. */
-  private async instance(name: string, height: number): Promise<ModelInstance | null> {
+  /**
+   * A fresh, animatable copy resting on y = 0, scaled so that its height (or, with `fit: 'longest'`,
+   * its longest side) is `size` world units.
+   */
+  private async instance(name: string, size: number, fit: 'height' | 'longest' = 'height'): Promise<ModelInstance | null> {
     const gltf = await this.load(name);
     if (!gltf) return null;
     const model = SkeletonUtils.clone(gltf.scene);
@@ -85,16 +88,21 @@ export class AssetManager {
       if ((o as THREE.Mesh).isMesh) { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; }
     });
     const box = new THREE.Box3().setFromObject(model);
-    const scale = height / Math.max(0.001, box.max.y - box.min.y);
+    const tall = box.max.y - box.min.y;
+    const span = fit === 'height' ? tall : Math.max(tall, box.max.x - box.min.x, box.max.z - box.min.z);
+    const scale = size / Math.max(0.001, span);
     model.scale.setScalar(scale);
     model.position.y = -box.min.y * scale;
     const scene = new THREE.Group();
     scene.add(model);
-    return { scene, animator: new Animator(model, gltf.animations) };
+    return { scene, animator: new Animator(model, gltf.animations), height: tall * scale };
   }
 
   hero(id: HeroId) { return this.instance(`hero_${id}`, 2.05); }
-  snake(slot: SnakeSlot) { return this.instance(slot, 2); }
+  snake(slot: SnakeSlot) {
+    const size = { snake_cobra: 1.5, snake_python: 1.7, snake_elder: 2.3 }[slot];
+    return this.instance(slot, size, 'longest');
+  }
 
   /** Clones share GPU data with the cached originals, so it is only freed here. */
   async dispose() {

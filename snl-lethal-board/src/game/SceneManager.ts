@@ -7,7 +7,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { PostFx } from './PostFx';
 import { AssetManager, type ModelInstance } from './AssetManager';
 import { CameraDirector, PEDESTAL, type View } from './CameraDirector';
-import { VfxEngine, type Aura } from './VfxEngine';
+import { VfxEngine, type Aura, type Celebration } from './VfxEngine';
 import { layoutFor, snakeTier, tilePosition, type BoardLayout } from './core/board';
 import { HEROES } from './core/heroes';
 import { QUALITY } from './core/quality';
@@ -57,6 +57,7 @@ export class SceneManager {
   private heroId: HeroId | null = null;
   private heroRig: HeroRig | null = null;
   private heroModel: ModelInstance | null = null;
+  private celebration: Celebration | null = null;
   private themeId: ThemeId;
   private quality: Quality | null = null;
   private clock = new THREE.Clock();
@@ -197,9 +198,15 @@ export class SceneManager {
       const k = Math.min(1, head.distanceTo(tail) / 6);
       // Body shape shows which kill to expect: hooded cobra, heavy boa, or a huge Elder.
       const tier = snakeTier(jump, layout);
-      const [kind, radius]: [SnakeKind, number] = tier === 'elder' ? ['elder', 0.17] : tier === 'coil' ? ['python', 0.15] : ['cobra', 0.12];
+      const [kind, radius]: ['elder' | 'python' | 'cobra', number] = tier === 'elder' ? ['elder', 0.17] : tier === 'coil' ? ['python', 0.15] : ['cobra', 0.12];
       const serpent = make([head, at(0.1, 0.2 * k, 0.75), at(0.24, 0.6 * k, 0.32), at(0.45, -0.6 * k, 0.32), at(0.66, 0.5 * k, 0.28), at(0.85, -0.25 * k, 0.24), tail], i, radius, 0.06, kind);
       this.serpentByHead.set(jump.from, serpent);
+      void this.assets.snake(`snake_${kind}`).then((model) => {
+        if (!model) return;
+        // The board may have been rebuilt while the file loaded.
+        if (this.disposed || this.serpentByHead.get(jump.from) !== serpent) model.animator.dispose();
+        else serpent.useModel(model);
+      });
       return serpent;
     });
 
@@ -261,7 +268,7 @@ export class SceneManager {
       this.clearHero();
       this.heroModel = model;
       this.turntable.add(model.scene);
-      model.animator.play('Idle');
+      model.animator.play(this.celebration ? 'Victory' : 'Idle');
     });
   }
 
@@ -286,20 +293,39 @@ export class SceneManager {
       this.applyTheme(THEMES[this.themeId]);
     }
     if (state.settings.quality !== this.quality) this.applyQuality(state.settings.quality);
-    const view: View = state.screen === 'title' || state.screen === 'heroes' || state.screen === 'game' ? state.screen : 'setup';
+    const view: View = state.screen === 'settings' || state.screen === 'stats' ? 'setup' : state.screen;
     this.director.setView(view);
     const speed = state.settings.speed;
     this.timeScale = speed === 'fast' ? 2 : speed === 'cinematic' ? 0.85 : 1;
     this.director.focusStrength = speed === 'cinematic' ? 0.75 : speed === 'fast' ? 0.12 : 0.3;
     this.syncStage(state);
     this.director.shakeScale = state.settings.cameraShake;
-    this.pedestal.visible = view === 'heroes';
-    const id = state.players[state.activeSlot]?.heroId ?? state.players[0].heroId;
+    this.pedestal.visible = view === 'heroes' || view === 'victory';
+    const winner = view === 'victory' && state.match?.winner != null ? state.match.players[state.match.winner] : null;
+    const id = winner?.heroId ?? state.players[state.activeSlot]?.heroId ?? state.players[0].heroId;
     if (id !== this.heroId) {
       const changed = this.heroId !== null;
       this.setHero(id);
       if (changed && view === 'heroes') this.director.shake(0.45);
     }
+    this.setCelebration(winner ? winner.heroId : null);
+  }
+
+  /** The podium effects exist only while the victory screen is up. */
+  private setCelebration(winner: HeroId | null) {
+    if (!!winner === !!this.celebration) return;
+    if (!winner) {
+      this.celebration!.dispose();
+      this.celebration = null;
+      this.vfx.flush();
+      this.turntable.rotation.y = -0.6;
+      this.heroModel?.animator.play('Idle');
+      return;
+    }
+    this.celebration = this.vfx.createCelebration(HEROES[winner].color, this.quality === 'balanced' ? 110 : 260);
+    this.celebration.group.position.copy(this.pedestal.position);
+    this.scene.add(this.celebration.group);
+    this.heroModel?.animator.play('Victory');
   }
 
   private syncStage(state: GameState) {
@@ -379,10 +405,16 @@ export class SceneManager {
     this.stage?.update(dt, t, this.camera.position);
     // On Balanced, idle serpents deform every other frame.
     const half = this.quality === 'balanced' && (this.tick++ & 1) === 1;
-    for (const s of this.serpents) if (!half || s.pose.lunge || s.pose.coil) s.update(t, this.look);
+    for (const s of this.serpents) {
+      s.animate(dt);
+      if (!half || s.pose.lunge || s.pose.coil) s.update(t, this.look);
+    }
     if (this.pedestal.visible) {
-      this.turntable.rotation.y += dt * 0.35;
-      this.heroRig?.update(t, this.heroLook);
+      // The champion turns on the select screen, but faces the crowd when victorious.
+      if (this.celebration) this.turntable.rotation.y = Math.sin(t * 0.5) * 0.35;
+      else this.turntable.rotation.y += dt * 0.35;
+      this.celebration?.update(dt);
+      this.heroRig?.update(t, this.heroLook, !!this.celebration);
       this.heroModel?.animator.update(dt);
     }
     this.composer.render(real);
@@ -396,6 +428,8 @@ export class SceneManager {
     this.director.dispose();
     this.clearStage();
     this.clearHero();
+    this.celebration?.dispose();
+    this.celebration = null;
     void this.assets.dispose();
     this.temple.dispose();
     this.serpents.forEach((s) => s.dispose());

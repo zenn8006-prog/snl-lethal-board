@@ -7,6 +7,7 @@ import { applyMove, createMatch, nextRandom, type MatchState } from '../src/game
 import type { GameMode, Personality, PlayerSlot, RuleSet } from '../src/game/core/types';
 import { layoutFor as tierLayout, snakeTier } from '../src/game/core/board';
 import { boltPath, branchingBolt } from '../src/game/vfx/lightning';
+import { badgesFrom, recordOf, sanitizeBadges, sanitizeHistory } from '../src/state/history';
 
 const rules: RuleSet = { knockback: true, killScenes: 'off', trapTiles: true, hitstop: false, rerolls: true };
 const bots = (kinds: Personality[]): PlayerSlot[] =>
@@ -106,3 +107,35 @@ assert.equal(bolt.length, 5);
 for (const branch of bolt.slice(1)) assert.ok(bolt[0].some((p) => p.every((x, i) => x === branch[0][i])), 'branch is detached');
 assert.ok(bolt.flat(2).every(Number.isFinite));
 console.log('ok  lightning bolts are well formed');
+
+// History and badges: only human players earn them, and bad saved data is dropped.
+{
+  const roster: PlayerSlot[] = [
+    { id: 'P1', heroId: 'glacia', kind: 'human', personality: null },
+    { id: 'P2', heroId: 'volt', kind: 'ai', personality: 'nightmare' },
+  ];
+  const rules = { knockback: true, killScenes: 'cinematic' as const, trapTiles: false, hitstop: true, rerolls: false };
+  const base = createMatch(1, 1, 'classic', rules, roster);
+  const moving = (patch: Partial<MatchState>): MatchState => ({ ...base, phase: 'moving', ...patch });
+  const earned = (before: MatchState) => badgesFrom(before, applyMove(before, 'moveDone'));
+
+  assert.deepEqual(earned(moving({ positions: [98, 0], events: [{ type: 'snake', player: 0, from: 98, to: 41 }] })), ['devoured']);
+  assert.deepEqual(earned(moving({ positions: [0, 98], events: [{ type: 'snake', player: 1, from: 98, to: 41 }] })), []);
+  assert.deepEqual(
+    earned(moving({ positions: [30, 40], events: [{ type: 'knockback', attacker: 0, victim: 1, from: 40, to: 28 }] })),
+    ['rime', 'devastator']);
+  assert.deepEqual(earned(moving({ positions: [99, 5], events: [{ type: 'win', player: 0 }] })), ['conqueror', 'dreamslayer']);
+  assert.deepEqual(earned(moving({ die: 6, sixRun: 2, stats: { ...base.stats, bestSixRun: [2, 0] } })), ['lucky']);
+
+  const done = applyMove(moving({ positions: [99, 5], turnCount: 31, events: [{ type: 'walk', player: 0, path: [100] }, { type: 'win', player: 0 }] }), 'moveDone');
+  const record = recordOf(done, 'vsComputer', 'jade', 1234);
+  assert.equal(record.winner, 0);
+  assert.equal(record.turns, 31);
+  assert.equal(record.players[0].tile, 100);
+  assert.deepEqual(sanitizeHistory(JSON.parse(JSON.stringify([record]))), [record]);
+  assert.deepEqual(sanitizeHistory([null, { at: 'x' }, { ...record, winner: 9 }]), []);
+  assert.deepEqual(sanitizeHistory('junk'), []);
+  assert.deepEqual(sanitizeBadges({ bitten: 2, nonsense: 5, crushed: -1, rime: 'many' }), { bitten: 2 });
+  assert.deepEqual(sanitizeBadges(null), {});
+}
+console.log('ok  history and badges');

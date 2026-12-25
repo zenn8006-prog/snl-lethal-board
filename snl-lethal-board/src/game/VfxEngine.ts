@@ -8,6 +8,8 @@ import type { V3 } from './core/dicePhysics';
 import { branchingBolt } from './vfx/lightning';
 import { EFFECT_SHADERS, NOISE, OUTPUT, VERT, type EffectKind } from './vfx/shaders';
 
+export interface Celebration { group: THREE.Group; update(dt: number): void; dispose(): void }
+
 export interface Aura { group: THREE.Group; setColor(color: number): void }
 
 interface Effect { age: number; life: number; tick(u: number, dt: number): void; end(): void }
@@ -180,6 +182,75 @@ export class VfxEngine {
     const group = new THREE.Group();
     group.add(column, sigil);
     return { group, setColor: (c) => uniforms.uColor.value.setHex(c) };
+  }
+
+  /** The winner's podium: a golden sky beam, confetti and rising sparks, looping until disposed. */
+  createCelebration(color: number, pieces: number): Celebration {
+    const group = new THREE.Group();
+    const gold = 0xffd56a;
+    const beamMaterial = new THREE.ShaderMaterial({
+      // uLife stays at the half-way point, where the beam shader is at full strength.
+      uniforms: { uTime: this.time, uLife: { value: 0.5 }, uSeed: { value: 3 }, uColor: { value: new THREE.Color(gold) } },
+      vertexShader: VERT, fragmentShader: EFFECT_SHADERS.beam, transparent: true, depthWrite: false,
+      side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    });
+    const outer = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.3, 11, 40, 1, true), beamMaterial);
+    const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 11, 32, 1, true), beamMaterial);
+    outer.position.y = inner.position.y = 5.5;
+    const ringMaterial = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(gold).multiplyScalar(2.4), transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.22, 1.32, 64), ringMaterial);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.02;
+
+    const confettiGeometry = new THREE.PlaneGeometry(0.07, 0.12);
+    const confettiMaterial = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    const confetti = new THREE.InstancedMesh(confettiGeometry, confettiMaterial, pieces);
+    confetti.frustumCulled = false;
+    const palette = [new THREE.Color(gold).multiplyScalar(1.8), new THREE.Color(color).multiplyScalar(1.8), new THREE.Color(0xfff6e0)];
+    const spawn = (y: number) => ({
+      p: new THREE.Vector3((Math.random() - 0.5) * 5, y, (Math.random() - 0.5) * 3.5),
+      fall: 0.5 + Math.random() * 0.8, sway: Math.random() * 6, spin: 2 + Math.random() * 6,
+    });
+    const parts = Array.from({ length: pieces }, (_, i) => {
+      confetti.setColorAt(i, palette[i % palette.length]);
+      return spawn(Math.random() * 6);
+    });
+    group.add(outer, inner, ring, confetti);
+
+    const matrix = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const unit = new THREE.Vector3(1, 1, 1), at = new THREE.Vector3();
+    let age = 0, nextBurst = 0;
+    return {
+      group,
+      update: (dt) => {
+        age += dt;
+        parts.forEach((part, i) => {
+          part.p.y -= part.fall * dt;
+          if (part.p.y < -0.4) Object.assign(part, spawn(5 + Math.random()));
+          q.setFromEuler(e.set(age * part.spin, age * part.spin * 0.6, part.sway));
+          at.copy(part.p).x += Math.sin(age * 1.6 + part.sway) * 0.18;
+          matrix.compose(at, q, unit);
+          confetti.setMatrixAt(i, matrix);
+        });
+        confetti.instanceMatrix.needsUpdate = true;
+        ringMaterial.opacity = 0.65 + Math.sin(age * 3) * 0.35;
+        nextBurst -= dt;
+        if (nextBurst <= 0) {
+          nextBurst = 0.7;
+          at.set((Math.random() - 0.5) * 3, 1.4 + Math.random() * 1.8, (Math.random() - 0.5) * 1.5).add(group.position);
+          this.burst(at, Math.random() < 0.5 ? gold : color, 34, 1.9, 2.5, 1.1, 0.05);
+        }
+      },
+      dispose: () => {
+        group.removeFromParent();
+        [outer, inner, ring].forEach((m) => m.geometry.dispose());
+        confettiGeometry.dispose();
+        confetti.dispose();
+        [beamMaterial, ringMaterial, confettiMaterial].forEach((m) => m.dispose());
+      },
+    };
   }
 
   // ---------- one-shot combat effects ----------

@@ -7,6 +7,7 @@ export interface PbrMaps {
   normalMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
   emissiveMap?: THREE.CanvasTexture;
+  metalnessMap?: THREE.CanvasTexture;
 }
 
 /** Tileable value noise summed over octaves, range about 0..1. */
@@ -88,6 +89,12 @@ export function makeStone(size = 512, seed = 7): PbrMaps {
       const r = byte(0.95 - height[i] * 0.45);
       return [r, r, r];
     }, false),
+    // Mostly dull stone, with thin ore veins that catch the light.
+    metalnessMap: toTexture(size, (i, x, y) => {
+      const vein = Math.max(0, 1 - Math.abs(fbm(x / size, y / size, 4, 4) - 0.55) / 0.01);
+      const m = byte(0.17 + vein * 0.75 - crack[i] * 0.15);
+      return [m, m, m];
+    }, false),
     emissiveMap: toTexture(size, (i, x, y) => {
       // Only some crack regions glow, so the molten seams read as patches.
       const e = byte(crack[i] * Math.max(0, fbm(x / size, y / size, 3, 2) - 0.45) * 4);
@@ -137,6 +144,7 @@ export function disposeMaps(maps: PbrMaps) {
   maps.normalMap.dispose();
   maps.roughnessMap.dispose();
   maps.emissiveMap?.dispose();
+  maps.metalnessMap?.dispose();
 }
 
 /** Carved tile numbers for the whole board in one texture (one draw call). */
